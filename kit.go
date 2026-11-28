@@ -216,8 +216,11 @@ type Kit struct {
 	// WithInstructionBudget and the input guards, which ReloadSkills
 	// builds and checks the new catalogue's tool and part with.
 	skillToolOpts []agentskill.ToolOption
-	budget        int64
-	guards        []guard.Guard
+	// skillFilter is WithSkillFilter's, which a read made on the
+	// person's behalf is held to as the catalogue's tool is.
+	skillFilter func(context.Context, agentskill.Skill) bool
+	budget      int64
+	guards      []guard.Guard
 	// partOmitted is the omissions of the last render of the WithPart
 	// parts, and firstPartOmitted those of New's, as for memory below;
 	// mcpOmitted and firstMCPOmitted the MCP servers' instructions the
@@ -776,6 +779,7 @@ func (k *Kit) assemble(ctx context.Context, s *settings) error {
 	}
 	k.base, k.parts, k.first, k.order = kept, sent, sent, order
 	k.skillToolOpts, k.budget, k.guards = s.skillToolOpt, s.budget, s.guards
+	k.skillFilter = s.skillFilter
 	k.cfg.Instructions = text
 	return nil
 }
@@ -1714,6 +1718,11 @@ func (k *Kit) buildHooks(s *settings) {
 	var turn []func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
 	if s.skillGrantScope && k.grants != nil {
 		turn = append(turn, k.revokeOnUserMessage)
+	}
+	if k.catalog != nil {
+		// After the revoke: a message that carries a skill ends the
+		// grants before it and then grants its own.
+		turn = append(turn, k.takeSkillMessages)
 	}
 	turn = append(turn, s.beforeTurn...)
 	k.cfg.BeforeTurn = chain1(turn, agentturn.ChainBeforeTurn)
