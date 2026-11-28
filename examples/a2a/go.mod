@@ -8,7 +8,7 @@ go 1.26.0
 require (
 	github.com/ChristopherDavenport/agentkit v0.0.0
 	github.com/ChristopherDavenport/agenttool v0.0.30
-	github.com/ChristopherDavenport/agentturn v0.0.41
+	github.com/ChristopherDavenport/agentturn v0.0.44
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.41
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.41
 	github.com/a2aproject/a2a-go v0.3.15
@@ -16,14 +16,14 @@ require (
 
 require (
 	github.com/ChristopherDavenport/agentsession v0.0.40
-	github.com/ChristopherDavenport/agentturn/session v0.0.41
+	github.com/ChristopherDavenport/agentturn/session v0.0.44
 	github.com/ChristopherDavenport/openresponses v0.0.21
 )
 
 require (
 	github.com/ChristopherDavenport/agentmemory v0.0.14 // indirect
 	github.com/ChristopherDavenport/agentpolicy v0.0.20 // indirect
-	github.com/ChristopherDavenport/agentskill v0.0.12 // indirect
+	github.com/ChristopherDavenport/agentskill v0.0.13 // indirect
 	github.com/ChristopherDavenport/agentsmd v0.0.6 // indirect
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.30 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
