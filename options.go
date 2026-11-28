@@ -588,6 +588,11 @@ func WithSkillGrants(source func(*agentskill.Skill) agentpolicy.Source) Option {
 // the grants of its own conversation and of the child agents run under
 // it, and no other conversation's. Two agents sharing a conversation
 // share one scope. It has no effect without [WithSkillGrants].
+//
+// A message composed from a skill the person invoked,
+// [Kit.SkillMessage], is a user message like any other: it ends the
+// grants before it, and the grant its own read makes is bound to it and
+// ends at the next.
 func WithSkillGrantScope() Option {
 	return func(s *settings) { s.skillGrantScope = true }
 }

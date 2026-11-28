@@ -62,6 +62,10 @@ type SkillGrant struct {
 	// than the catalogue was built from, so the grant is the rules as
 	// loaded, and [Kit.ReloadSkills] brings in the new ones.
 	FrontmatterChanged bool
+	// By is the read's [agentskill.Read] By: empty for the model's read
+	// through the catalogue's tool, and [agentskill.ByUser] for one made
+	// on the person's behalf, [Kit.SkillMessage].
+	By string
 }
 
 // ErrSkillGrantChanged is the [SkillGrant.Err] of a read a restart will
@@ -532,30 +536,37 @@ func (g *skillGrants) wrap(t agenttool.Tool) agenttool.Tool {
 			// call that tells the model what to do.
 			return res, nil
 		}
-		// The grant belongs to the conversation that read the skill, the
-		// grant scope of the call's context.
-		ctx = g.scopedCtx(ctx)
-		g.gmu.Lock()
-		defer g.gmu.Unlock()
-		sk, ok := g.cat().Lookup(read.Name)
-		if !ok {
-			return res, nil
-		}
-		// The skill is read again, so a refusal by its ended grant is
-		// over, whatever the read grants: a skill whose allowed-tools
-		// were emptied or broken since grants nothing, and must not go
-		// on refusing the tool it no longer names.
-		g.clearEnded(agentpolicy.GrantScopeFromContext(ctx), sk.ListedName())
-		out := SkillGrant{Skill: sk.ListedName(), Location: sk.Location, FrontmatterChanged: read.FrontmatterChanged}
-		rules, err := skillRules(sk)
-		if err != nil {
-			out.Err = fmt.Errorf("agentkit: skill %s: allowed-tools: %w", sk.ListedName(), err)
-			g.tell(ctx, out)
-			return res, nil
-		}
-		g.grant(ctx, sk, out, rules)
+		g.read(ctx, read)
 		return res, nil
 	})
+}
+
+// read grants what a read of a skill's own instructions grants: the
+// model's, through the catalogue's tool, or one made on the person's
+// behalf, which the turn that takes its message makes
+// ([Kit.SkillMessage]). The grant belongs to the conversation that read
+// the skill, the grant scope of ctx.
+func (g *skillGrants) read(ctx context.Context, read agentskill.Read) {
+	ctx = g.scopedCtx(ctx)
+	g.gmu.Lock()
+	defer g.gmu.Unlock()
+	sk, ok := g.cat().Lookup(read.Name)
+	if !ok {
+		return
+	}
+	// The skill is read again, so a refusal by its ended grant is
+	// over, whatever the read grants: a skill whose allowed-tools
+	// were emptied or broken since grants nothing, and must not go
+	// on refusing the tool it no longer names.
+	g.clearEnded(agentpolicy.GrantScopeFromContext(ctx), sk.ListedName())
+	out := SkillGrant{Skill: sk.ListedName(), Location: sk.Location, FrontmatterChanged: read.FrontmatterChanged, By: read.By}
+	rules, err := skillRules(sk)
+	if err != nil {
+		out.Err = fmt.Errorf("agentkit: skill %s: allowed-tools: %w", sk.ListedName(), err)
+		g.tell(ctx, out)
+		return
+	}
+	g.grant(ctx, sk, out, rules)
 }
 
 // changed reports a read the catalogue's tool refused because the skill

@@ -37,7 +37,7 @@ and no fold is recorded.
 | `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
 | `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
-| `BeforeTurn` | `WithSkillGrantScope`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, yours...)` — see below |
+| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, yours...)` — see below |
 | `BeforeModelCall` | `WithMemory`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
 | `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
@@ -1516,6 +1516,96 @@ itself: in the run the turn's transcript keeps the message the fold
 summarised, so the count falls and the digest holds, and across a
 restart the grant is bound to the summary that stands in for it; the
 message after either changes the digest.
+
+### A skill the person invokes
+
+```go
+// skillMessage composes the message a product sends when the person
+// invokes a skill: Kit.SkillMessage.
+skillMessage := func(ctx context.Context, name, args string, trust *agentturn.Trust) (openresponses.Item, agentskill.Read, error) {
+	contents, read, err := catalog.Read(ctx, name, "", toolOpts...) // the filtered catalogue under WithSkillFilter
+	if err != nil {
+		return nil, agentskill.Read{}, err
+	}
+	parts := []openresponses.Content{
+		&openresponses.InputText{Text: "The user invoked the skill " + read.Name + ". Its instructions follow. ..."},
+		contents[0], // the instructions as the tool serves them: their digest is read.SHA256
+	}
+	if args != "" {
+		parts = append(parts, &openresponses.InputText{Text: args})
+	}
+	item, err := agentturn.WithProvenance(openresponses.UserMessage(parts...), agentturn.Provenance{
+		Layers: []agentturn.Layer{{ID: read.Location, Source: agentskill.LayerSource}},
+		Trust:  trust,
+	})
+	return item, read, err
+}
+
+// takeSkillMessages makes the read each such message stands for, on the
+// turn that takes it.
+takeSkillMessages := func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
+	for _, in := range info.Inputs {
+		msg, ok := in.Item.(*openresponses.Message)
+		if !ok || msg.Role != openresponses.RoleUser || in.Provenance == nil {
+			continue
+		}
+		for _, l := range in.Provenance.Layers {
+			if l.Source != agentskill.LayerSource {
+				continue
+			}
+			sk := listedAt(catalog, l.ID) // the listed skill whose Location is l.ID; none, nothing is read
+			if sk == nil {
+				continue
+			}
+			contents, read, err := catalog.Read(ctx, sk.ListedName(), "", toolOpts...)
+			if err != nil || !carries(msg, contents) {
+				continue // reported: agentskill.ErrSkillChanged, or ErrSkillMessageChanged
+			}
+			read.By = agentskill.ByUser
+			grantRead(ctx, read) // what the tool's wrapper does after a read: Skill.Rules to engine.GrantSet, bound to the turn's mark
+			data, _ := json.Marshal(read)
+			if _, err := recorder.Annotate(ctx, read.RecordNS(), data); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return nil, nil
+}
+```
+
+This is `Kit.SkillMessage` and the hook `WithSkills` adds. The person
+names a skill themselves, the product sends its instructions as a
+message composed from the skill, and the turn that takes the message
+makes the read the model would have made through the tool: the same
+`agentskill.Catalog.Read`, the same grant, the same record, with
+`Read.By` saying it was made for the person and no call beside it.
+
+The grant is made when the turn takes the message, after
+`revokeOnUserMessage`, and not when the product composes it. The
+message is a user message, so it ends the grants before it; a grant
+made at composing would end as its own message arrived. Made after
+the revoke it is bound to the mark the revoke kept for the turn, the
+message's own, and ends at the next. A prompt, a steer and a follow-up
+all arrive as a turn's inputs with their provenance
+(`TurnInput.Provenance`, agentturn v0.0.44), and a queue the recorder
+holds across a restart keeps it, so nothing is kept between composing
+and taking. The messages one turn takes arrive together: each grants,
+and all end at the next message.
+
+The hook reads the skill again and grants only when the message
+carries what the skill says now. A skill edited in between, or a
+message held in a queue across an edit, grants nothing, records no
+read and is reported with `ErrSkillMessageChanged`: the model was not
+given what the grant would be for.
+
+The order on the session's path is the message, the grant's verdicts,
+then the read's record. A restart's replay finds a read by its
+namespace and takes the verdicts before it, so it grants a read made
+for the person again exactly as it does the model's, and under the
+scope it starts after the path's last user message, which is the
+message that carries the skill. The read makes no facts claim: the
+product acts for the person, and what the person may read is the
+product's to decide before it composes the message.
 
 ## What the kit does that no line here covers
 

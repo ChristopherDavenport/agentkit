@@ -3,7 +3,39 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## v0.0.22 - 2026-11-16
+## Unreleased
+
+### Added
+
+- `Kit.SkillMessage(ctx, name, args, trust)` is the message a product
+  sends when the person invokes a skill themselves: a user message
+  composed from the skill's instructions, read as the catalogue's tool
+  reads them among the skills `WithSkillFilter` keeps, naming the
+  `agentskill` instructions layer with the skill's location. The turn
+  that takes the message, as a prompt, a steer or a follow-up, makes
+  the read on the person's behalf, in a `BeforeTurn` hook `WithSkills`
+  adds after the scope's revoke: it reads the skill again, and when
+  the message carries what the skill says now it grants the skill's
+  `allowed-tools` as a read through the tool does, bound to that
+  message under `WithSkillGrantScope`, and records the read with
+  `agentskill.Read.By` set to `agentskill.ByUser` and no call. A
+  restart grants it again as it does the model's read. A skill changed
+  since the message was composed grants nothing and is reported with
+  `ErrSkillMessageChanged`. `SkillGrant.By` says whose read a report
+  is of. Closes #151.
+
+### Changed
+
+- With skills configured `Config.BeforeTurn` is set, whether or not
+  `WithSkillGrantScope` is.
+
+### Dependencies
+
+- agentturn and agentturn/session v0.0.44, up from v0.0.41:
+  `TurnInput.Provenance`, which the hook reads.
+- agentskill v0.0.13, up from v0.0.12: `Catalog.Read`, `Read.By` and
+  `LayerSource`.
+
 
 ### Documentation
 

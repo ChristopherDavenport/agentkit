@@ -301,6 +301,13 @@ and hook are read as the engine reads them.
 `kit.ReloadSkills(ctx)` discovers the skills again, for an agent that
 writes a skill and uses it in the same conversation.
 
+A person can invoke a skill themselves. `kit.SkillMessage(ctx, name,
+args, trust)` is the message a product sends for it, composed from the
+skill's instructions, and the turn that takes the message makes the
+read on the person's behalf: the same grant as the model's read
+through the tool, bound to that message, and the same record, marked
+as made for the person.
+
 ## Composing with other agents
 
 agentturn's composition story is a model, a tool, a peer and an
@@ -367,10 +374,10 @@ a2a.
 |---|---|
 | `openresponses` | v0.0.21 |
 | `agenttool`, `agenttool/mcpclient` | v0.0.30 |
-| `agentturn`, `agentturn/session` | v0.0.41 |
+| `agentturn`, `agentturn/session` | v0.0.44 |
 | `agentsession` | v0.0.40 |
 | `agentsmd` | v0.0.6 |
-| `agentskill` | v0.0.12 |
+| `agentskill` | v0.0.13 |
 | `agentmemory` | v0.0.14 |
 | `agentpolicy` | v0.0.20 |
 
