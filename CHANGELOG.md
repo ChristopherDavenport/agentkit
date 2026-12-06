@@ -3,6 +3,20 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Dependencies: requires agenttool v0.0.32 and its `mcpclient` at
+  v0.0.32, up from v0.0.30; agentturn and its `session` module v0.0.45,
+  up from v0.0.44; agentsession v0.0.43, up from v0.0.40; agentskill
+  v0.0.14, agentmemory v0.0.15 and agentpolicy v0.0.21; openresponses
+  v0.0.22, up from v0.0.21. `examples/a2a` requires agentturn's
+  `front/a2a` and `tools/a2a` at v0.0.45, up from v0.0.41.
+- Added: `Control.DropQueued`, so a kit's `Control` is an
+  `agentturn.Dropper` (agentturn v0.0.45): a front's cancel drops the
+  input queued behind the run, and with a recorder the drop is written
+  before it returns (`session.Recorder.Control`), so a resumed session
+  does not hand that input back.
+
 ## v0.0.23 - 2026-11-27
 
 ### Added

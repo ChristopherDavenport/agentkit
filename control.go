@@ -444,6 +444,23 @@ func (c *Control) Queue(ctx context.Context, mode agentturn.QueueMode, items ...
 	return c.agent.Queue(ctx, mode, items...)
 }
 
+var _ agentturn.Dropper = (*Control)(nil)
+
+// DropQueued implements [agentturn.Dropper]: the agent drops the input
+// queued behind its run and returns it, as agentturn.Agent.DropQueued
+// does, so a front's cancel can clear what [Control.Queue] and
+// [Control.Accept] queued. With a recorder, the kit's or the
+// conversation's on ctx as for [Control.Deliver], the drop goes through
+// [session.Recorder.Control], which writes it before returning, so a
+// session resumed after the cancel does not hand the input back.
+func (c *Control) DropQueued(ctx context.Context) (openresponses.Items, error) {
+	ctx = c.RunContext(ctx)
+	if rec := RecorderFromContext(ctx); rec != nil {
+		return rec.Control(c.agent).DropQueued(ctx)
+	}
+	return c.agent.DropQueued(ctx)
+}
+
 // Abort implements [agentturn.Control].
 func (c *Control) Abort() { c.agent.Abort() }
 
