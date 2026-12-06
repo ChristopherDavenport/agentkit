@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.24 - 2026-12-05
 
 - Dependencies: requires agenttool v0.0.32 and its `mcpclient` at
   v0.0.32, up from v0.0.30; agentturn and its `session` module v0.0.45,
