@@ -7,7 +7,7 @@ go 1.26.0
 // without a gRPC stack; see the package doc.
 require (
 	github.com/ChristopherDavenport/agentkit v0.0.0
-	github.com/ChristopherDavenport/agenttool v0.0.33
+	github.com/ChristopherDavenport/agenttool v0.0.34
 	github.com/ChristopherDavenport/agentturn v0.0.46
 	github.com/ChristopherDavenport/agentturn/front/a2a v0.0.46
 	github.com/ChristopherDavenport/agentturn/tools/a2a v0.0.46
@@ -22,10 +22,10 @@ require (
 
 require (
 	github.com/ChristopherDavenport/agentmemory v0.0.15 // indirect
-	github.com/ChristopherDavenport/agentpolicy v0.0.21 // indirect
+	github.com/ChristopherDavenport/agentpolicy v0.0.22 // indirect
 	github.com/ChristopherDavenport/agentskill v0.0.14 // indirect
 	github.com/ChristopherDavenport/agentsmd v0.0.6 // indirect
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.33 // indirect
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.34 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.8.0 // indirect
