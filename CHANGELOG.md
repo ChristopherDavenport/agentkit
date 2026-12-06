@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.25 - 2026-12-06
 
 - Added: `SessionOutputs`, an `agenttool.Outputs` (agenttool v0.0.33)
   over the session a run records in. A tool output `harness.Cap` cuts,
