@@ -97,9 +97,12 @@ type Kit struct {
 	// questionEvents is [WithQuestionEvents]: cfg's ToolElicitor is
 	// [Kit.questions], which [Kit.Control] gives an agent without one.
 	questionEvents bool
-	order          []string
-	omitted        []Omission
-	origins        []ToolOrigin
+	// outputs is [WithKeptOutputs]: the store of kept outputs
+	// [Control.RunContext] puts on each run.
+	outputs agenttool.Outputs
+	order   []string
+	omitted []Omission
+	origins []ToolOrigin
 
 	engine *agentpolicy.Engine
 	grants *skillGrants
@@ -1065,6 +1068,7 @@ func (k *Kit) build(ctx context.Context, s *settings) error {
 	}
 	// Under WithQuestionEvents: the Control whose run asks, each
 	// conversation's questions to its own views.
+	k.outputs = s.outputs
 	if s.questionEvents {
 		k.questionEvents = true
 		k.cfg.ToolElicitor = k.questions

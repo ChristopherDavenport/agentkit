@@ -141,6 +141,7 @@ type settings struct {
 	elicitor        agenttool.Elicitor
 	elicitBy        string
 	questionEvents  bool
+	outputs         agenttool.Outputs
 	outputGuard     []func(context.Context, agentturn.OutputInfo) (*openresponses.Message, error)
 	shouldStop      []func(context.Context, agentturn.TurnInfo) (bool, error)
 	transform       func(context.Context, agentturn.Transcript) (agentturn.Transcript, error)
@@ -1609,6 +1610,16 @@ func WithToolElicitor(by string, fn agenttool.Elicitor) Option {
 // the questions go to one or the other.
 func WithQuestionEvents() Option {
 	return func(s *settings) { s.questionEvents = true }
+}
+
+// WithKeptOutputs makes o the store of kept tool outputs on every run
+// a [Control] drives ([Control.RunContext] puts it there with
+// [agenttool.ContextWithOutputs]), so harness.Cap keeps what it cuts
+// in it and harness.ReadOutput reads it back. [SessionOutputs] keeps
+// them in the run's own session. A product that drives the agent
+// itself puts o on the run's context the same way.
+func WithKeptOutputs(o agenttool.Outputs) Option {
+	return func(s *settings) { s.outputs = o }
 }
 
 // WithOutputGuard adds a guard on each assistant message, after the

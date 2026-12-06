@@ -1894,7 +1894,11 @@ Eleven things, all outside `agentturn.Config`:
   under `agentkit.ContextWithControl` and
   `agentkit.ContextWithQuestions` of `kit.QuestionsFor(agent)`, so under
   `WithQuestionEvents` the run's questions reach its own subscribers
-  (the `ToolElicitor` row above); that is its `RunContext`. By hand,
+  (the `ToolElicitor` row above), and under `WithKeptOutputs(o)`
+  `agenttool.ContextWithOutputs(ctx, o)`, so `harness.Cap` keeps what
+  it cuts in `o` (an `agentkit.SessionOutputs`, a struct of exported
+  fields, keeps it in the session of the recorder on the call's
+  context); that is its `RunContext`. By hand,
   `ContextWithQuestions` alone routes them, with no `Control` to name. `Resume` is `engine.Release` with
   an end of the agent's pending calls, under the run that left them
   pending (the session's last run end for an agent seeded with them),
