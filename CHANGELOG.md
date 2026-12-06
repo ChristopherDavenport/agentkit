@@ -3,6 +3,15 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Dependencies: requires agentpolicy v0.0.22, up from v0.0.21: a call
+  the policy cannot evaluate no longer holds the calls beside it, so a
+  run no longer stops waiting on calls held only beside such a call
+  (`Control.Resume` with no answers released them before; it still
+  does for a hold an older engine wrote). Requires agenttool and its
+  `mcpclient` at v0.0.34, up from v0.0.33 (the `Background` record).
+
 ## v0.0.25 - 2026-12-06
 
 - Added: `SessionOutputs`, an `agenttool.Outputs` (agenttool v0.0.33)
