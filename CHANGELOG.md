@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.26 - 2026-12-06
 
 - Dependencies: requires agentpolicy v0.0.22, up from v0.0.21: a call
   the policy cannot evaluate no longer holds the calls beside it, so a
