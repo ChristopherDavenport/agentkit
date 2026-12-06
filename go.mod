@@ -3,15 +3,15 @@ module github.com/ChristopherDavenport/agentkit
 go 1.25.0
 
 require (
-	github.com/ChristopherDavenport/agentmemory v0.0.14
-	github.com/ChristopherDavenport/agentpolicy v0.0.20
-	github.com/ChristopherDavenport/agentsession v0.0.42
-	github.com/ChristopherDavenport/agentskill v0.0.13
+	github.com/ChristopherDavenport/agentmemory v0.0.15
+	github.com/ChristopherDavenport/agentpolicy v0.0.21
+	github.com/ChristopherDavenport/agentsession v0.0.43
+	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.31
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.31
-	github.com/ChristopherDavenport/agentturn v0.0.44
-	github.com/ChristopherDavenport/agentturn/session v0.0.44
+	github.com/ChristopherDavenport/agenttool v0.0.32
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.32
+	github.com/ChristopherDavenport/agentturn v0.0.45
+	github.com/ChristopherDavenport/agentturn/session v0.0.45
 	github.com/ChristopherDavenport/openresponses v0.0.22
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )

@@ -454,6 +454,35 @@ func TestControlQueueIsOnTheRecordWhenItReturns(t *testing.T) {
 	}
 }
 
+// DropQueued hands back what Queue queued and writes the drop before it
+// returns, so the store names the withdrawn entries with no run going.
+func TestControlDropQueuedIsOnTheRecordWhenItReturns(t *testing.T) {
+	kit, ctl, store := controlled(t, agentkit.WithModel(&scriptModel{}, "test-model"))
+	if err := ctl.Queue(t.Context(), agentturn.QueueSteer, openresponses.UserText("later")); err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := ctl.DropQueued(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dropped) != 1 {
+		t.Fatalf("dropped %d items, want the steer", len(dropped))
+	}
+	if again, err := ctl.DropQueued(t.Context()); err != nil || len(again) != 0 {
+		t.Fatalf("a second drop gave %d items, %v; want none", len(again), err)
+	}
+	s := openSession(t, store, kit.SessionID())
+	var drops int
+	for _, e := range s.Entries() {
+		if c, ok := e.(*agentsession.CustomEntry); ok && c != nil && c.NS == session.DroppedNS {
+			drops++
+		}
+	}
+	if drops != 1 {
+		t.Fatalf("%d %s entries, want the drop", drops, session.DroppedNS)
+	}
+}
+
 // A prompt that opens with the pending calls' outputs and fails before
 // they go in leaves the calls pending under the run it started, and
 // the engine holds them there.
