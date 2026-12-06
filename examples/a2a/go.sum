@@ -8,10 +8,10 @@ github.com/ChristopherDavenport/agentskill v0.0.14 h1:f6O900bxaqj7/j76tbf5qnGl6i
 github.com/ChristopherDavenport/agentskill v0.0.14/go.mod h1:s4xR92AfqgWzf+j1lP1set7TdPsznC5OQXXm6le0kXQ=
 github.com/ChristopherDavenport/agentsmd v0.0.6 h1:EZju8k6BUTzQBU0Q4vMZkdCvg2ouGKqEW8zM9SAyg5g=
 github.com/ChristopherDavenport/agentsmd v0.0.6/go.mod h1:8rJe3f3gD51Fy6EQsf0gFXo8wf0qsSdDZnjo0r8W9Yk=
-github.com/ChristopherDavenport/agenttool v0.0.32 h1:MzG5IY9aR1VSaKKd0SaQD/saRSYW+uiUGskjN5cf1As=
-github.com/ChristopherDavenport/agenttool v0.0.32/go.mod h1:JJN6Iv9kELMzE1uM17xjrSAx/NIw2JvsdA0ZnX4Ld+U=
-github.com/ChristopherDavenport/agenttool/mcpclient v0.0.32 h1:5cPyLFhjuifpctU7Y1+Ylpe7warv3td9Wg6CSfM3ngg=
-github.com/ChristopherDavenport/agenttool/mcpclient v0.0.32/go.mod h1:4qpQD5IQbpgEWdDd9LFMSM60WXclpCtIlZMkvrfLSzI=
+github.com/ChristopherDavenport/agenttool v0.0.33 h1:XpojPvXpo8Gn/mh999C5fgedLAVQaOdcV/QyOkeoWUE=
+github.com/ChristopherDavenport/agenttool v0.0.33/go.mod h1:JJN6Iv9kELMzE1uM17xjrSAx/NIw2JvsdA0ZnX4Ld+U=
+github.com/ChristopherDavenport/agenttool/mcpclient v0.0.33 h1:1xcUPcJSOod385y618JiBIp3ZbBo76ps/hZrnJDAImk=
+github.com/ChristopherDavenport/agenttool/mcpclient v0.0.33/go.mod h1:wABekPwj9ksgMgCEGBKan+B/QX/Q/CXAv9lCrfO+CnI=
 github.com/ChristopherDavenport/agentturn v0.0.45 h1:OjBpk+lghA7cKGT2l6QH2uHmuiiv3AfP7Xi4SUjoJ8g=
 github.com/ChristopherDavenport/agentturn v0.0.45/go.mod h1:jzJ+hd3YT+x5KEov+oRAcRgaeIgf7QUwSOqtHhOL758=
 github.com/ChristopherDavenport/agentturn/front/a2a v0.0.45 h1:ohdpbg2Pj3YOZ3/9j2mlxKVLI3VTR9MlC8mPd1uVQJc=

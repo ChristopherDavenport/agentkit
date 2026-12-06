@@ -238,7 +238,8 @@ func QuestionsFromContext(ctx context.Context) (agenttool.Elicitor, bool) {
 // RunContext puts on ctx what the kit expects of a run it drives: the
 // Control itself ([ContextWithControl]) and its elicitor
 // ([ContextWithQuestions]), so the run's questions reach this
-// conversation's subscribers; the kit's recorder, the session's
+// conversation's subscribers; the kit's store of kept outputs, under
+// [WithKeptOutputs]; the kit's recorder, the session's
 // ID for the model calls and for memory a run writes. Prompt, Resume,
 // Queue, Deliver, Accept and ContinueFrom use it; a front that starts a run of its own
 // on the agent does too. With a recorder of the kit's own it replaces
@@ -249,6 +250,9 @@ func QuestionsFromContext(ctx context.Context) (agenttool.Elicitor, bool) {
 func (c *Control) RunContext(ctx context.Context) context.Context {
 	ctx = ContextWithControl(ctx, c)
 	ctx = ContextWithQuestions(ctx, c.Elicitor())
+	if c.kit.outputs != nil {
+		ctx = agenttool.ContextWithOutputs(ctx, c.kit.outputs)
+	}
 	rec := c.kit.Recorder()
 	if rec == nil {
 		return ctx

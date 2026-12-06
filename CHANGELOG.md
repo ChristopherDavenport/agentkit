@@ -3,6 +3,20 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: `SessionOutputs`, an `agenttool.Outputs` (agenttool v0.0.33)
+  over the session a run records in. A tool output `harness.Cap` cuts,
+  or a tool that fits its own result keeps, is a typed blob of the
+  recorder's store with an `agentkit.output_kept` entry
+  (`OutputKeptNS`, `OutputKept`) that maps the id the model is shown to
+  it; `Read` returns only an output that session kept, after a restart
+  from its entries, and `AlsoRead` names an earlier writer's namespace
+  to honour. `WithKeptOutputs` puts a store on every run a `Control`
+  drives (`Control.RunContext`). It moved here from dax.
+- Dependencies: requires agenttool and its `mcpclient` at v0.0.33, up
+  from v0.0.32.
+
 ## v0.0.24 - 2026-12-05
 
 - Dependencies: requires agenttool v0.0.32 and its `mcpclient` at
