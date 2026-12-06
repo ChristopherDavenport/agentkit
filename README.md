@@ -372,10 +372,10 @@ a2a.
 
 | library | version |
 |---|---|
-| `openresponses` | v0.0.21 |
-| `agenttool`, `agenttool/mcpclient` | v0.0.30 |
+| `openresponses` | v0.0.22 |
+| `agenttool`, `agenttool/mcpclient` | v0.0.31 |
 | `agentturn`, `agentturn/session` | v0.0.44 |
-| `agentsession` | v0.0.40 |
+| `agentsession` | v0.0.42 |
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.13 |
 | `agentmemory` | v0.0.14 |
