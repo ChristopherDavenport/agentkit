@@ -2026,3 +2026,35 @@ func TestADroppedMemoryBlockWithholdsTheWrites(t *testing.T) {
 		t.Fatalf("the save ran with the block dropped: %q", got.Content)
 	}
 }
+
+// WithTasks sets the agent's Tasks, and with a session queues a late
+// result that starts no run through the recorder, so it is recorded
+// first; without one it leaves RedeliverLate nil.
+func TestWithTasksRecordsAQueuedLateResultFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		session bool
+	}{{"with a session", true}, {"without one", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := []agentkit.Option{
+				agentkit.WithModel(stubModel{}, "m"),
+				agentkit.WithTasks(),
+			}
+			if tc.session {
+				opts = append(opts, agentkit.WithSession(agentsession.NewMemoryStore(), agentsession.Header{CWD: t.TempDir()}))
+			}
+			kit, err := agentkit.New(t.Context(), opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer kit.Close()
+			cfg := kit.Config()
+			if !cfg.Tasks || cfg.KeepTasksOnAbort {
+				t.Errorf("Tasks %v, KeepTasksOnAbort %v", cfg.Tasks, cfg.KeepTasksOnAbort)
+			}
+			if got := cfg.RedeliverLate != nil; got != tc.session {
+				t.Errorf("RedeliverLate set = %v, want %v", got, tc.session)
+			}
+		})
+	}
+}

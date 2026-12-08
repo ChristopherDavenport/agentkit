@@ -3,6 +3,15 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added (experimental, agenttool RFC 0002): `WithTasks` has the agent
+  take tasks (agentturn's `Config.Tasks`), and with a session sets
+  `Config.RedeliverLate` to the recorder's `Redeliver`, so a late result
+  queued without a run is recorded first. `WithKeepTasksOnAbort` and
+  `WithLateResultFrame` set `Config.KeepTasksOnAbort` and
+  `Config.FrameLateResult`. `docs/manual.md` names the manual calls.
+
 ## v0.0.26 - 2026-12-06
 
 - Dependencies: requires agentpolicy v0.0.22, up from v0.0.21: a call

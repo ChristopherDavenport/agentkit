@@ -1054,6 +1054,14 @@ func (k *Kit) build(ctx context.Context, s *settings) error {
 		k.cfg.ToolRecorder = k.rec.RecordFunc()
 	}
 
+	// Tasks (agenttool RFC 0002, experimental): the agent takes them,
+	// and with a session a late result queued without a run is written
+	// to the record first, by the recorder's Redeliver.
+	k.cfg.Tasks, k.cfg.KeepTasksOnAbort, k.cfg.FrameLateResult = s.tasks, s.keepTasksOnAbort, s.frameLateResult
+	if s.tasks && k.rec != nil {
+		k.cfg.RedeliverLate = k.rec.Redeliver
+	}
+
 	// ToolElicitor: the product's, around the recorder of the run when
 	// there is one, so a question and its answer are written under the
 	// call.
