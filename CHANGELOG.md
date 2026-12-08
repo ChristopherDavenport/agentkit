@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.27 - 2026-12-07
 
 - Added (experimental, agenttool RFC 0002): `WithTasks` has the agent
   take tasks (agentturn's `Config.Tasks`), and with a session sets
