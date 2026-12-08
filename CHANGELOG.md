@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   queued without a run is recorded first. `WithKeepTasksOnAbort` and
   `WithLateResultFrame` set `Config.KeepTasksOnAbort` and
   `Config.FrameLateResult`. `docs/manual.md` names the manual calls.
+- Dependencies: requires agentturn v0.0.47 and agentturn/session
+  v0.0.47, up from v0.0.46 (the agent takes tasks; replay never runs a
+  task's call again); agenttool and agenttool/mcpclient v0.0.35, up from
+  v0.0.34 (RFC 0002 tasks and events); agentsession v0.0.44, up from
+  v0.0.43 (the trigger kind `callee`, format 0.23).
 
 ## v0.0.26 - 2026-12-06
 
