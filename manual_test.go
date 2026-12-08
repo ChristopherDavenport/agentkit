@@ -158,6 +158,9 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		agentkit.WithTools(namedTool(t, "read")),
 		agentkit.WithCompaction(60_000),
 		agentkit.WithMaxTurns(20),
+		agentkit.WithTasks(),
+		agentkit.WithKeepTasksOnAbort(),
+		agentkit.WithLateResultFrame(agentturn.LateResultItem),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -184,6 +187,10 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		"Transform":           cfg.Transform != nil,
 		"Filter":              cfg.Filter != nil,
 		"ToolRecorder":        cfg.ToolRecorder != nil,
+		"Tasks":               cfg.Tasks,
+		"KeepTasksOnAbort":    cfg.KeepTasksOnAbort,
+		"FrameLateResult":     cfg.FrameLateResult != nil,
+		"RedeliverLate":       cfg.RedeliverLate != nil,
 	}
 	for field, isSet := range set {
 		if !isSet {

@@ -51,9 +51,13 @@ type settings struct {
 	reasoning    openresponses.ReasoningConfig
 	text         openresponses.TextConfig
 	maxTurns     int
-	retry        agentturn.Retry
-	toolExec     agentturn.ExecutionMode
-	maxParallel  int
+	// tasks, keepTasksOnAbort and frameLateResult are WithTasks',
+	// WithKeepTasksOnAbort's and WithLateResultFrame's.
+	tasks, keepTasksOnAbort bool
+	frameLateResult         func(agentturn.LateResult) (openresponses.Item, error)
+	retry                   agentturn.Retry
+	toolExec                agentturn.ExecutionMode
+	maxParallel             int
 
 	instructions string
 	// parts are WithPart's, in the order they were added.
@@ -211,6 +215,37 @@ func WithReasoning(r openresponses.ReasoningConfig) Option {
 // WithText sets the output format and verbosity of every request.
 func WithText(t openresponses.TextConfig) Option {
 	return func(s *settings) { s.text = t }
+}
+
+// WithTasks has the agent take tasks: agentturn's Config.Tasks. A tool
+// may then answer at once and go on as a task (agenttool.RunAsTask), and
+// the agent delivers the task's end as the call's late result. With a
+// session, a late result queued without a run is recorded before it is
+// queued (Config.RedeliverLate, the recorder's Redeliver).
+//
+// Experimental: agenttool RFC 0002 is a draft, and this option may
+// change in a minor version.
+func WithTasks() Option {
+	return func(s *settings) { s.tasks = true }
+}
+
+// WithKeepTasksOnAbort leaves the tasks a run started running when the
+// run is aborted, agentturn's Config.KeepTasksOnAbort; by default an
+// abort cancels them. It applies with WithTasks.
+//
+// Experimental, as WithTasks is.
+func WithKeepTasksOnAbort() Option {
+	return func(s *settings) { s.keepTasksOnAbort = true }
+}
+
+// WithLateResultFrame sets how a task's end is framed for the model,
+// agentturn's Config.FrameLateResult. The agent keeps the floor whatever
+// f returns: the call's callee trigger as source, and untrusted. It
+// applies with WithTasks.
+//
+// Experimental, as WithTasks is.
+func WithLateResultFrame(f func(agentturn.LateResult) (openresponses.Item, error)) Option {
+	return func(s *settings) { s.frameLateResult = f }
 }
 
 // WithMaxTurns stops a run after n turns. Zero means no limit.
