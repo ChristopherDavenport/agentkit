@@ -161,6 +161,8 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		agentkit.WithTasks(),
 		agentkit.WithKeepTasksOnAbort(),
 		agentkit.WithLateResultFrame(agentturn.LateResultItem),
+		agentkit.WithEvents("user"),
+		agentkit.WithEventFrame(agentturn.EventItem),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +193,9 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		"KeepTasksOnAbort":    cfg.KeepTasksOnAbort,
 		"FrameLateResult":     cfg.FrameLateResult != nil,
 		"RedeliverLate":       cfg.RedeliverLate != nil,
+		"Events":              cfg.Events,
+		"Consent":             cfg.Consent != nil,
+		"FrameEvent":          cfg.FrameEvent != nil,
 	}
 	for field, isSet := range set {
 		if !isSet {

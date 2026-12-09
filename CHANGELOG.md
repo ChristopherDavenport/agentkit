@@ -3,6 +3,23 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added (experimental, agenttool RFC 0002): `WithEvents(own...)` has the
+  agent take tool events (agentturn's `Config.Events`) and sets
+  `Config.Consent` to a hook built from the policy engine's verdicts: a
+  call a person approved has consent `person`, a call a rule from a
+  source named in `own` allowed has `rule:<source>`, and any other call
+  none. `VerdictConsent(own...)` returns that observer and hook, so the
+  manual path builds the same thing; the kit chains the observer ahead
+  of the product's `WithVerdictObserver`. `WithEventFrame` sets
+  `Config.FrameEvent`. `docs/manual.md` names the manual calls, and says
+  the kit leaves `Config.OnWatchError` to the product.
+- Dependencies: requires agenttool and agenttool/mcpclient v0.0.36, up
+  from v0.0.35, and agentturn and agentturn/session v0.0.48, up from
+  v0.0.47, for `Config.Consent` and `ConsentCall`, `Config.Events`,
+  `Config.FrameEvent` and `Config.OnWatchError`.
+
 ## v0.0.27 - 2026-12-07
 
 - Added (experimental, agenttool RFC 0002): `WithTasks` has the agent

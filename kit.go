@@ -459,6 +459,15 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		return nil, errors.New("agentkit: WithSkillGrants and WithoutSkillTool both set; a grant happens when the model reads a skill through the catalogue's tool, so withholding that tool withholds every grant")
 	}
 
+	// Events (agenttool RFC 0002, experimental): the consent of a
+	// call's tasks' events is built from the verdicts, by an observer
+	// chained ahead of the product's, before anything binds s.verdicts.
+	if s.events {
+		var observe func(context.Context, agentpolicy.Verdict)
+		observe, s.consent = VerdictConsent(s.eventsOwn...)
+		s.verdicts = chainVerdicts(observe, s.verdicts)
+	}
+
 	k := &Kit{memory: s.memStore != nil, writeTurn: make(chan struct{}, 1)}
 	k.closeCtx, k.cancelClose = context.WithCancel(context.Background())
 	fail := func(err error) (*Kit, error) {
@@ -1061,6 +1070,11 @@ func (k *Kit) build(ctx context.Context, s *settings) error {
 	if s.tasks && k.rec != nil {
 		k.cfg.RedeliverLate = k.rec.Redeliver
 	}
+
+	// Events (agenttool RFC 0002, experimental): the agent takes tool
+	// events, and decides each call's consent from the verdicts
+	// (VerdictConsent, bound in New).
+	k.cfg.Events, k.cfg.Consent, k.cfg.FrameEvent = s.events, s.consent, s.frameEvent
 
 	// ToolElicitor: the product's, around the recorder of the run when
 	// there is one, so a question and its answer are written under the
