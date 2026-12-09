@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   of the product's `WithVerdictObserver`. `WithEventFrame` sets
   `Config.FrameEvent`. `docs/manual.md` names the manual calls, and says
   the kit leaves `Config.OnWatchError` to the product.
+- Dependencies: requires agenttool and agenttool/mcpclient v0.0.36, up
+  from v0.0.35, and agentturn and agentturn/session v0.0.48, up from
+  v0.0.47, for `Config.Consent` and `ConsentCall`, `Config.Events`,
+  `Config.FrameEvent` and `Config.OnWatchError`.
 
 ## v0.0.27 - 2026-12-07
 
