@@ -55,9 +55,15 @@ type settings struct {
 	// WithKeepTasksOnAbort's and WithLateResultFrame's.
 	tasks, keepTasksOnAbort bool
 	frameLateResult         func(agentturn.LateResult) (openresponses.Item, error)
-	retry                   agentturn.Retry
-	toolExec                agentturn.ExecutionMode
-	maxParallel             int
+	// events, eventsOwn and frameEvent are WithEvents' and
+	// WithEventFrame's; consent is the hook New builds for WithEvents.
+	events      bool
+	eventsOwn   []string
+	consent     func(context.Context, agentturn.ConsentCall) string
+	frameEvent  func(agentturn.DeliveredEvent) (openresponses.Item, error)
+	retry       agentturn.Retry
+	toolExec    agentturn.ExecutionMode
+	maxParallel int
 
 	instructions string
 	// parts are WithPart's, in the order they were added.
@@ -246,6 +252,40 @@ func WithKeepTasksOnAbort() Option {
 // Experimental, as WithTasks is.
 func WithLateResultFrame(f func(agentturn.LateResult) (openresponses.Item, error)) Option {
 	return func(s *settings) { s.frameLateResult = f }
+}
+
+// WithEvents has the agent take tool events: agentturn's Config.Events,
+// so a tool can say that something happened without a call waiting for
+// it, and Config.Consent, which decides whether a call's tasks' events
+// may start runs (agenttool RFC 0002, Who may start runs). The consent
+// is built from the policy engine's verdicts by [VerdictConsent] with
+// own: a call a person approved has agenttool.ConsentPerson, a call
+// allowed by a rule from a source named in own has
+// agenttool.ConsentRule of that name, and any other call none. own
+// names the sources that hold the user's own rules, never a project's
+// or an extension's. The kit chains the observer ahead of the
+// product's [WithVerdictObserver], so both see every verdict of the
+// engine the kit builds; under [WithEngine] the kit sees none, so pass
+// VerdictConsent's observer to that engine with agentpolicy.WithObserver
+// and set Config.Consent by hand.
+//
+// Experimental: agenttool RFC 0002 is a draft, and this option may
+// change in a minor version.
+func WithEvents(own ...string) Option {
+	return func(s *settings) {
+		s.events = true
+		s.eventsOwn = append(s.eventsOwn, own...)
+	}
+}
+
+// WithEventFrame sets how an event, or a note that events were lost, is
+// framed for the model, agentturn's Config.FrameEvent. The agent keeps
+// the floor whatever f returns: the event's trigger as source, and
+// untrusted. It applies with WithEvents.
+//
+// Experimental, as WithEvents is.
+func WithEventFrame(f func(agentturn.DeliveredEvent) (openresponses.Item, error)) Option {
+	return func(s *settings) { s.frameEvent = f }
 }
 
 // WithMaxTurns stops a run after n turns. Zero means no limit.
