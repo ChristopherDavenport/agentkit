@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.28 - 2026-12-08
 
 - Added (experimental, agenttool RFC 0002): `WithEvents(own...)` has the
   agent take tool events (agentturn's `Config.Events`) and sets
