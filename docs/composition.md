@@ -216,6 +216,46 @@ string the product copied in would carry no label. Under
 and the groups it takes, not the parent's, and the child's prompt
 passes the input guards as the parent's does.
 
+A child that is the agent itself, continued, is a fork, and
+`WithForkAgent` offers it. It has no configuration of its own: each
+call runs under `ForkConfig(kit.Config())` as it stands at the call,
+the kit's instructions, tool provider, policy and hooks, without the
+tasks, events and elicitor that belong to the conversation it left, and
+its session begins from its parent's, before the response that made the
+call (`session.Recorder.ForkCall`). Its first request is therefore its
+parent's request and one message more, tools and instructions byte for
+byte, which is what lets a provider's prompt cache serve the fork what
+the parent wrote. The function it takes turns a call's arguments into
+the child's first items and has the last word on the configuration:
+
+```go
+agentkit.WithForkAgent("fork", "Continue this conversation on a branch.",
+	func(ctx context.Context, in forkArgs, cfg agentturn.Config) (agentturn.Config, openresponses.Items, error) {
+		cfg.MaxTurns = 40
+		return cfg, openresponses.Items{openresponses.UserText(in.Input)}, nil
+	},
+	agentkit.ChildAgentOptions(childagent.WithAskParent()))
+```
+
+The fork is one more conversation of the kit, under a grant scope of
+its own: its renders, its loaded tools and its grants are its own, begun
+from what its path, which opens with its parent's, records. So it holds
+the tools `tool_search` loaded before its base, and is offered
+`memory_read` as its parent's last render left it. Three things can
+still make its request differ from its parent's, each decided under the
+conversation's scope: a set granted under the parent's scope, a person's
+allow or bare deny for the session or the tools of a skill its parent
+read, does not filter the fork's tools or decide its calls
+(`ShareGrantScope` is refused for a fork, whose first message would
+end its parent's skill grants under `WithSkillGrantScope`); a
+`WithSkillFilter` or
+`WithToolFilter` that reads the context sees the child's; and a tool
+its parent loads after the base is not the fork's. The fork is offered
+the fork tool too, its tools being its parent's, and a fork of a fork
+is anchored in the fork; a product that wants a depth limit refuses the
+call in a hook. Without a recorder a call fails with
+`ErrNoForkRecorder`.
+
 The recorder does not exist until `New` has opened the session, so
 those bindings are not something a product can do in the option list
 — which is the whole reason this is an option and a peer is not. The

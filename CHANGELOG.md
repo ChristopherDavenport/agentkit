@@ -3,6 +3,37 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: `WithForkAgent(name, description, call, opts...)` offers the
+  kit's own agent, continued on a branch, as a tool. Each call's child
+  is a fork of the conversation the call was made in
+  (`session.Recorder.ForkCall` of the run's recorder): its session has
+  the parent's as its base, before the response that made the call, and
+  it runs under `ForkConfig(kit.Config())` as that stands at the call,
+  so its first request is its parent's request and one message more,
+  instructions and tools byte for byte, and a provider's prompt cache
+  serves it the parent's prefix. `call` turns the call's arguments into
+  the child's first items and may change the configuration. The fork is
+  a conversation of the kit under a grant scope of its own: it holds the
+  tools `tool_search` loaded before its base, is offered `memory_read`
+  as its parent's last render left it, and a call in flight at a stop
+  continues its child after a restart. A fork of a fork is anchored in
+  the fork. Without a recorder a call fails with `ErrNoForkRecorder`;
+  `ChildParts` is refused, a fork's parts being its parent's, and so is
+  `ShareGrantScope`.
+- Added: `ForkConfig(cfg)`, a configuration of the kit's as a fork's:
+  everything that shapes a request kept, and `Tasks`,
+  `KeepTasksOnAbort`, `FrameLateResult`, `RedeliverLate`, `Events`,
+  `Consent`, `FrameEvent` and `ToolElicitor`, which belong to the
+  conversation a child left, cleared. `docs/manual.md` names the manual
+  calls and `docs/composition.md` what can still make a fork's request
+  differ from its parent's.
+- Dependencies: requires agentsession v0.0.45, up from v0.0.44 (format
+  0.24, in which a child with a base is counted for what it wrote), and
+  agentturn and agentturn/session v0.0.49, up from v0.0.48, for
+  `childagent.WithFork` and `session.Recorder.ForkCall`.
+
 ## v0.0.28 - 2026-12-08
 
 - Added (experimental, agenttool RFC 0002): `WithEvents(own...)` has the
