@@ -680,6 +680,35 @@ is the same line with `childCfg` replaced by
 child calls from `WithDeferredTools`, the kit being what holds the
 parts:
 
+`WithForkAgent(name, description, call)` is `childagent.New` with a
+configuration decided at each call: `childagent.WithCallConfig` returns
+`call`'s change of `agentkit.ForkConfig(kit.Config())`, named for the
+tool, `childagent.WithFork` is the run's recorder's `ForkCall`, and the
+observer, run context and record are bound as for `WithChildAgent`.
+`ForkConfig` is a plain function over a configuration, which clears
+`Tasks`, `KeepTasksOnAbort`, `FrameLateResult`, `RedeliverLate`,
+`Events`, `Consent`, `FrameEvent` and `ToolElicitor` and leaves every
+other field as it is:
+
+```go
+agentkit.WithDeferredTools(func(kit *agentkit.Kit) ([]agenttool.Tool, error) {
+	rec := kit.Recorder()
+	return []agenttool.Tool{childagent.New(agentturn.Config{Name: "fork", Description: description},
+		childagent.WithCallConfig(func(ctx context.Context, in forkArgs, _ agentturn.Transcript, _ agentturn.Config) (agentturn.Config, openresponses.Items, error) {
+			cfg := agentkit.ForkConfig(kit.Config())
+			cfg.Name, cfg.Description = "fork", description
+			return cfg, openresponses.Items{openresponses.UserText(in.Input)}, nil
+		}),
+		childagent.WithFork(rec.ForkCall),
+		childagent.WithObserver(rec.Observe),
+		childagent.WithRunContext(rec.ChildContext),
+		childagent.WithRecord(rec.ChildRecord))}, nil
+})
+```
+
+What the kit's own run context adds over the recorder's, the child's
+grant scope and the memory bridge, is as for `WithChildAgent`.
+
 ```go
 // The child's own prompt as a part, guarded as the parent's was at New,
 // then the kit's parts of the groups ids names, as the guards left

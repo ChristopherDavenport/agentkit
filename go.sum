@@ -2,8 +2,8 @@ github.com/ChristopherDavenport/agentmemory v0.0.15 h1:rG3Sm6MYkz/weyfA5Kr3szbJo
 github.com/ChristopherDavenport/agentmemory v0.0.15/go.mod h1:7yQH1CFhSGaaEck1+H/HzER0Y6ETcJeZZDRHb9fLN30=
 github.com/ChristopherDavenport/agentpolicy v0.0.22 h1:jPdyreO50XutysnFVvqj0RTuIwjgZxm5r6G0QnWBPdA=
 github.com/ChristopherDavenport/agentpolicy v0.0.22/go.mod h1:pQpWUPH/DIpnB2T83KYa7iI3xRgOc5BKqDp1EWhh3FE=
-github.com/ChristopherDavenport/agentsession v0.0.44 h1:I1K5drMqNg9hQE8BVmI+CRjjWqA7rUwPmOfDUpiP8Xw=
-github.com/ChristopherDavenport/agentsession v0.0.44/go.mod h1:T/EgwbpLGMzKmb67i/ngmiA2Ljtw2+EGuyMaJTUz5Go=
+github.com/ChristopherDavenport/agentsession v0.0.45 h1:/zz0OEVoafuYz4okVcPzwEFaANRD9QSanTeaBwwuP90=
+github.com/ChristopherDavenport/agentsession v0.0.45/go.mod h1:T/EgwbpLGMzKmb67i/ngmiA2Ljtw2+EGuyMaJTUz5Go=
 github.com/ChristopherDavenport/agentskill v0.0.14 h1:f6O900bxaqj7/j76tbf5qnGl6ikS8PZyj51iaNhbfwc=
 github.com/ChristopherDavenport/agentskill v0.0.14/go.mod h1:s4xR92AfqgWzf+j1lP1set7TdPsznC5OQXXm6le0kXQ=
 github.com/ChristopherDavenport/agentsmd v0.0.6 h1:EZju8k6BUTzQBU0Q4vMZkdCvg2ouGKqEW8zM9SAyg5g=
@@ -12,10 +12,10 @@ github.com/ChristopherDavenport/agenttool v0.0.36 h1:9WMHObb2AjcINstG/H8Z6YObb1A
 github.com/ChristopherDavenport/agenttool v0.0.36/go.mod h1:yDT8aE6vbb4UNONucpjfa0hiarMSaCr8eXa3baDg/jo=
 github.com/ChristopherDavenport/agenttool/mcpclient v0.0.36 h1:rVNaNPzuoivkwDTAPj3L0nYYSPxjTp54E3DQBsd6/N8=
 github.com/ChristopherDavenport/agenttool/mcpclient v0.0.36/go.mod h1:I1FVJitPM9+d8WSqxj9VppuBNiehrvCB9bSBkYBvX9E=
-github.com/ChristopherDavenport/agentturn v0.0.48 h1:TJvpKEs5QCucCmrswf1U4/CeIBfn7afx3iy5aHF2Lb8=
-github.com/ChristopherDavenport/agentturn v0.0.48/go.mod h1:9B5arZAZdw5NZrvUE6IMgfZGsWzeSBy/oj/fUd3o7MM=
-github.com/ChristopherDavenport/agentturn/session v0.0.48 h1:U4rWAtaGtG60PY/cjd8KC3Gsy2rrEIdmh6qMdK1zkYo=
-github.com/ChristopherDavenport/agentturn/session v0.0.48/go.mod h1:Crf81Duv2swP4cXdH8t7D80JPcx8RFYYBvhHh685quw=
+github.com/ChristopherDavenport/agentturn v0.0.49 h1:okmSeI7T+fFWU61LVNm1lVg8NIB+310axiEaGkqMYgU=
+github.com/ChristopherDavenport/agentturn v0.0.49/go.mod h1:9B5arZAZdw5NZrvUE6IMgfZGsWzeSBy/oj/fUd3o7MM=
+github.com/ChristopherDavenport/agentturn/session v0.0.49 h1:P1BtmGpO+yYYJqyLo05DzeJriRyPRX2Kd7eT614GPuM=
+github.com/ChristopherDavenport/agentturn/session v0.0.49/go.mod h1:w81Mb4IkGLvYosEE57edp7D5szAEYZD59eg2QQT9YcY=
 github.com/ChristopherDavenport/openresponses v0.0.23 h1:uJ1sjZBbZx725yu/mV0esCuCQeCl/m552+R/c132C1E=
 github.com/ChristopherDavenport/openresponses v0.0.23/go.mod h1:oZT6GCySXw3+vL5LzrJrRI5qagBumqvwDZdp6Kr++a8=
 github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=

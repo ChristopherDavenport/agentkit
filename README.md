@@ -374,8 +374,8 @@ a2a.
 |---|---|
 | `openresponses` | v0.0.23 |
 | `agenttool`, `agenttool/mcpclient` | v0.0.36 |
-| `agentturn`, `agentturn/session` | v0.0.48 |
-| `agentsession` | v0.0.44 |
+| `agentturn`, `agentturn/session` | v0.0.49 |
+| `agentsession` | v0.0.45 |
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.14 |
 | `agentmemory` | v0.0.15 |
