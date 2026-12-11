@@ -293,6 +293,11 @@ type Kit struct {
 	note     func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
 	pins     bounded[*pinnedRender]
 	forkPins bounded[*pinnedRender]
+	// childRuns is the composition each run of a ChildConfig child is
+	// of, keyed by the run's ID, guarded by crmu rather than mu, since
+	// pinKey reads it with mu held or not; see Kit.markChildRun.
+	crmu      sync.Mutex
+	childRuns bounded[*childComposition]
 	// turnMarks is the user message each run's last turn opened under,
 	// keyed by the run's ID and kept by revokeOnUserMessage, which is what
 	// a skill grant made in that run is bound to; see userMark.

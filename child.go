@@ -233,7 +233,13 @@ func (k *Kit) ChildConfig(cfg agentturn.Config, ids ...string) (agentturn.Config
 	if k.refresh.held() {
 		// The child's instructions are held as the parent's are, so
 		// what changed in memory meanwhile is told to it the same way.
-		cfg.BeforeTurn = agentturn.ChainBeforeTurn(cfg.BeforeTurn, k.MemoryNote)
+		// The run is marked as the composition's first, so its held
+		// instructions are kept apart from its parent's, Kit.pinKey.
+		mark := func(ctx context.Context, _ agentturn.TurnStartInfo) (openresponses.Items, error) {
+			k.markChildRun(ctx, c)
+			return nil, nil
+		}
+		cfg.BeforeTurn = agentturn.ChainBeforeTurn(mark, cfg.BeforeTurn, k.MemoryNote)
 	}
 	if k.memory && (cfg.ToolProvider != nil || slices.ContainsFunc(cfg.Tools, func(t agenttool.Tool) bool { return t.Name() == agentmemory.ReadTool })) {
 		// The kit's rule for memory_read, [Kit.offerMemoryRead], on the
@@ -277,6 +283,7 @@ func (k *Kit) childInstructions(c *childComposition) func(context.Context, *open
 			return nil
 		}
 		if k.heldChild != nil {
+			k.markChildRun(ctx, c)
 			if p := k.heldChild(ctx, c, req, base); p != nil {
 				return k.sendHeldChild(ctx, req, c, p)
 			}

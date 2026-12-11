@@ -125,11 +125,47 @@ type ownWrite struct {
 }
 
 // pinKey is the conversation a request's held instructions are kept
-// under: its grant scope, [Kit.GrantScope], and the session the run
-// records into, so a child agent recorded in its own session, under the
-// conversation's scope or a scope of its own, holds its own.
+// under: its grant scope, [Kit.GrantScope], the session the run records
+// into, so a child agent recorded in its own session, under the
+// conversation's scope or a scope of its own, holds its own, and the
+// composition of a [Kit.ChildConfig] child's run, so a child recorded in
+// no session of its own, whose context carries its parent's session,
+// holds its own apart from its parent's.
 func (k *Kit) pinKey(ctx context.Context) string {
-	return k.GrantScope(ctx) + "\x00" + session.SessionIDFromContext(ctx)
+	key := k.GrantScope(ctx) + "\x00" + session.SessionIDFromContext(ctx)
+	if c := k.runComposition(ctx); c != nil {
+		key += fmt.Sprintf("\x00%p", c)
+	}
+	return key
+}
+
+// runComposition returns the composition whose child the run on ctx is, as
+// [Kit.markChildRun] kept it, or nil for a run of the kit's own.
+func (k *Kit) runComposition(ctx context.Context) *childComposition {
+	id := agentturn.RunIDFromContext(ctx)
+	if id == "" {
+		return nil
+	}
+	k.crmu.Lock()
+	defer k.crmu.Unlock()
+	c, _ := k.childRuns.get(id)
+	return c
+}
+
+// markChildRun keeps that the run on ctx is a child of composition c,
+// which [Kit.pinKey] keys its held instructions by. A child's BeforeTurn
+// marks it first, ahead of [Kit.MemoryNote], and its BeforeModelCall
+// again, for a child whose BeforeTurn a product replaced.
+func (k *Kit) markChildRun(ctx context.Context, c *childComposition) {
+	id := agentturn.RunIDFromContext(ctx)
+	if id == "" {
+		return
+	}
+	k.crmu.Lock()
+	defer k.crmu.Unlock()
+	if old, ok := k.childRuns.get(id); !ok || old != c {
+		k.childRuns.put(id, c)
+	}
 }
 
 // pinFor returns the instructions held under key, taking over a fork's

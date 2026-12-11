@@ -520,3 +520,78 @@ func TestAChildConfigChildHoldsItsInstructions(t *testing.T) {
 		})
 	}
 }
+
+// A ChildConfig child run with no session of its own carries its
+// parent's session and scope on its context, yet holds its instructions
+// apart from its parent's: with the parent's turns and the child's calls
+// interleaved, and another session writing to memory in between, each
+// keeps its own instructions byte for byte across its own requests.
+func TestASessionlessChildHoldsApartFromItsParent(t *testing.T) {
+	for _, mode := range heldModes {
+		t.Run(mode.name, func(t *testing.T) {
+			store := memStore(t, agentmemory.Entry{Scope: "user", Name: "likes-tea", Content: "tea, not coffee"})
+			var writes atomic.Int32
+			write := agenttool.New("note", "write a note",
+				func(context.Context, agenttool.NoArgs) (string, error) {
+					n := writes.Add(1)
+					return "ok", otherWrites(store, "likes-cake", strings.Repeat("cake ", int(n)))
+				})
+			child := &scriptModel{turns: []func(*openresponses.Emitter) error{
+				callTurnID("c1", "note", `{}`), textTurn("one"),
+				callTurnID("c2", "note", `{}`), textTurn("two"),
+			}}
+			parent := &scriptModel{turns: []func(*openresponses.Emitter) error{
+				callTurnID("p1", "ask", `{}`), callTurnID("p2", "ask", `{}`),
+			}}
+			var childCfg agentturn.Config
+			ask := agenttool.New("ask", "ask the child",
+				func(ctx context.Context, _ agenttool.NoArgs) (string, error) {
+					_, err := agentturn.New(childCfg).Prompt(ctx, openresponses.UserText("look"))
+					return "asked", err
+				})
+			kit, err := agentkit.New(t.Context(),
+				agentkit.WithModel(parent, "test-model"),
+				agentkit.WithInstructions("Be the parent."),
+				agentkit.WithTools(ask),
+				agentkit.WithMemory(store, "user"),
+				agentkit.WithInstructionRefresh(mode.r),
+				agentkit.WithClock(newFakeClock().now),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer kit.Close()
+			if childCfg, err = kit.ChildConfig(agentturn.Config{
+				Name: "explore", Instructions: "Explore.", Model: child, ModelName: "test-model",
+				Tools: []agenttool.Tool{write},
+			}, agentkit.PartMemory); err != nil {
+				t.Fatal(err)
+			}
+			agent := agentturn.New(kit.Config())
+			defer kit.Attach(agent)()
+			if _, err := agent.Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			preqs, creqs := parent.requests(), child.requests()
+			if len(preqs) != 3 || len(creqs) != 4 {
+				t.Fatalf("requests: parent %d, child %d; want 3 and 4", len(preqs), len(creqs))
+			}
+			for i, r := range preqs[1:] {
+				if r.Instructions != preqs[0].Instructions {
+					t.Fatalf("the parent's request %d re-rendered its instructions:\n first: %q\n now:   %q", i+1, preqs[0].Instructions, r.Instructions)
+				}
+			}
+			for i, r := range creqs[1:] {
+				if r.Instructions != creqs[0].Instructions {
+					t.Fatalf("the child's request %d re-rendered its instructions:\n first: %q\n now:   %q", i+1, creqs[0].Instructions, r.Instructions)
+				}
+			}
+			if preqs[0].Instructions == creqs[0].Instructions {
+				t.Fatal("the parent and the child sent the same instructions")
+			}
+			if notesIn(preqs[1]) != 1 || notesIn(preqs[2]) != 2 {
+				t.Fatalf("parent notes: %d then %d, want one per child's write", notesIn(preqs[1]), notesIn(preqs[2]))
+			}
+		})
+	}
+}
