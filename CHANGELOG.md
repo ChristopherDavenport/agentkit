@@ -3,6 +3,23 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: `WithInstructionRefresh(r)` with `RefreshEachCall()` (the
+  default, as before), `RefreshNever()` and `RefreshWhenCold(ttl)`: the
+  held modes keep a conversation's instructions byte for byte between
+  requests while re-rendering them would re-write a cached prompt
+  prefix, and render them fresh when the prefix is re-written anyway (a
+  fold, another model or tool list, a block over its budget share, a
+  drop that flips) or, under `RefreshWhenCold`, once the cache has gone
+  cold. `Kit.MemoryNote`, chained into `BeforeTurn` after
+  `takeSkillMessages` under a held mode, tells the model what changed
+  in memory meanwhile as one user message with provenance, leaving out
+  the conversation's own writes; memory writes are based on what the
+  model was shown. A fork's first request takes over its parent's held
+  instructions. `WithClock(now)` replaces the kit's clock, for tests
+  and products with their own.
+
 ## v0.0.29 - 2026-12-10
 
 - Added: `WithForkAgent(name, description, call, opts...)` offers the

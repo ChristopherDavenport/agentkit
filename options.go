@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ChristopherDavenport/agentmemory"
 	"github.com/ChristopherDavenport/agentpolicy"
@@ -70,6 +71,9 @@ type settings struct {
 	parts  []productPart
 	budget int64
 	order  []string
+	// refresh is WithInstructionRefresh's, clock WithClock's.
+	refresh Refresh
+	clock   func() time.Time
 
 	agentsMDPath string
 	agentsMD     agentsmd.Options
@@ -902,6 +906,24 @@ func WithMemoryTools(opts ...agentmemory.ToolOption) Option {
 // argued in docs/ordering.md.
 func WithInstructionBudget(n int64) Option {
 	return func(s *settings) { s.budget = n }
+}
+
+// WithInstructionRefresh says when the kit renders a conversation's
+// instructions again, [Refresh]: before every model call, the default,
+// [RefreshEachCall]; once, and held until the prompt cache's prefix is
+// re-written anyway, [RefreshNever]; or held while the cache is warm and
+// rendered fresh once it has gone cold, [RefreshWhenCold]. Under a held
+// mode the kit chains [Kit.MemoryNote] into BeforeTurn, which tells the
+// model what changed in memory while the instructions held still.
+func WithInstructionRefresh(r Refresh) Option {
+	return func(s *settings) { s.refresh = r }
+}
+
+// WithClock replaces the clock the kit reads, [time.Now] by default.
+// [RefreshWhenCold] measures a conversation's prompt cache by it. It is
+// for tests and for products with a clock of their own.
+func WithClock(now func() time.Time) Option {
+	return func(s *settings) { s.clock = now }
 }
 
 // WithOrder replaces the order the parts are joined in. ids are part

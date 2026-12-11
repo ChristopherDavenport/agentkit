@@ -160,5 +160,10 @@ func (k *Kit) forkCall(ctx context.Context, call agenttool.Call, cfg agentturn.C
 	if rec == nil {
 		return nil, fmt.Errorf("%w (agent %q)", ErrNoForkRecorder, cfg.Name)
 	}
-	return rec.ForkCall(ctx, call, cfg)
+	opts, err := rec.ForkCall(ctx, call, cfg)
+	if err != nil {
+		return nil, err
+	}
+	k.seedFork(ctx, rec, call.ID)
+	return opts, nil
 }

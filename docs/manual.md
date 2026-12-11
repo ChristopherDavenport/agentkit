@@ -37,7 +37,7 @@ and no fold is recorded.
 | `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
 | `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
-| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, yours...)` — see below |
+| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` — see below |
 | `BeforeModelCall` | `WithMemory`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
 | `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
@@ -1640,6 +1640,41 @@ scope it starts after the path's last user message, which is the
 message that carries the skill. The read makes no facts claim: the
 product acts for the person, and what the person may read is the
 product's to decide before it composes the message.
+
+### Held instructions and the memory note
+
+`WithInstructionRefresh(r)` says when the instructions are rendered
+again. Under `RefreshEachCall()`, the default, nothing below applies:
+the `instructions` hook renders every request fresh. Under
+`RefreshNever()` or `RefreshWhenCold(ttl)` the hook holds each
+conversation's render, keyed by its grant scope and the session its run
+records into, and sends it byte for byte until the cached prefix is
+re-written anyway: a fold, a change of the request's model, tool list
+or first item, a memory block that no longer fits its share of the
+budget, a drop that flips, or, under `RefreshWhenCold`, the first call
+`ttl` or more after the conversation's last, by the clock `WithClock`
+gives (`time.Now` by default; the option is for tests and products
+with a clock of their own).
+
+A held block does not show what other sessions wrote meanwhile, so the
+kit chains `kit.MemoryNote`, an exported method, into `BeforeTurn`
+after `takeSkillMessages`:
+
+```go
+cfg.BeforeTurn = agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)
+```
+
+At each turn it decides whether the turn's call renders fresh, and
+otherwise renders the block and returns one user message, with
+provenance naming the memory entries it gives, of what was added,
+changed, forgotten or left out over the budget since the block the
+model was shown, less the conversation's own writes. The
+`instructions` hook holds a render only for a turn the note ran for, so
+a product that replaces `BeforeTurn` without chaining `kit.MemoryNote`
+gets a fresh render each call, as under `RefreshEachCall`: holding never
+hides a change. A memory write is then based on the held block and the
+notes since, and a fork's first request takes over its parent's held
+render.
 
 ## What the kit does that no line here covers
 
