@@ -1674,7 +1674,13 @@ a product that replaces `BeforeTurn` without chaining `kit.MemoryNote`
 gets a fresh render each call, as under `RefreshEachCall`: holding never
 hides a change. A memory write is then based on the held block and the
 notes since, and a fork's first request takes over its parent's held
-render.
+render. A child `kit.ChildConfig` composes is held the same way: its
+`BeforeModelCall` holds its render per conversation, and the config it
+returns chains `kit.MemoryNote` after the child's own `BeforeTurn`:
+
+```go
+childCfg.BeforeTurn = agentturn.ChainBeforeTurn(childCfg.BeforeTurn, kit.MemoryNote)
+```
 
 ## What the kit does that no line here covers
 

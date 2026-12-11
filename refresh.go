@@ -202,6 +202,49 @@ func (k *Kit) heldFor(ctx context.Context, s *settings, comp *childComposition, 
 	return p
 }
 
+// childCarried is what a request of composition c carries beside its
+// memory block, the share of the budget left to the block: the child's
+// own prompt and the groups it takes of base, with the skills group
+// under [WithSkillFilter] taken from filtered, the catalogue as the
+// filter left it for the conversation, since base keeps the whole one.
+func (k *Kit) childCarried(c *childComposition, base, filtered []Part) []Part {
+	parts := append(slices.Clone(c.own), selectGroups(base, c.want)...)
+	if k.refilter != nil && c.want[PartSkills] {
+		parts = withGroup(parts, PartSkills, selectGroups(filtered, map[string]bool{PartSkills: true}), k.order)
+	}
+	return parts
+}
+
+// sendHeldChild sends req the instructions p holds for a conversation of
+// composition c, as [Kit.childInstructions] sends a fresh render: the
+// composition's last render and drop become the held render's, the
+// run's memory writes are based on the view p holds, the held block and
+// the notes since, which is recorded as the manifest in force, and the
+// memory tools are trimmed as the held block's drop says.
+func (k *Kit) sendHeldChild(ctx context.Context, req *openresponses.Request, c *childComposition, p *pinnedRender) error {
+	k.mu.Lock()
+	text, view, memory, dropped := p.text, p.man, p.memory, p.dropped
+	c.last, c.lastOmitted, c.dropped = p.sent, p.childOm, memory && dropped
+	if memory {
+		if id := agentturn.RunIDFromContext(ctx); id != "" {
+			k.rendered.put(id, memoryRender{man: view, dropped: dropped})
+		}
+	}
+	k.mu.Unlock()
+	if memory {
+		if err := k.record(ctx, view); err != nil {
+			return err
+		}
+	}
+	req.Instructions = text
+	if dropped {
+		req.Tools = withoutMemoryWrites(req.Tools)
+	} else if k.readOnDrop {
+		req.Tools = withoutMemoryRead(req.Tools)
+	}
+	return nil
+}
+
 // fits reports whether the memory group of parts fits limit, the share
 // [memoryPart] renders it under: zero for no bound.
 func fits(parts []Part, limit int64) bool {
@@ -519,7 +562,7 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 	if len(lines) == 0 {
 		return nil, nil
 	}
-	text := "Memory changed since this conversation's memory block was rendered, by a writer other than this conversation. The block in the instructions still shows it as it was; this is what changed.\n\n" +
+	text := "Memory changed since this conversation's memory block was rendered, by a writer other than this conversation. The memory block in the instructions may still show it as it was; this is what changed, and it holds over the block.\n\n" +
 		strings.Join(lines, "\n\n")
 	if sum, ok := byID[agentmemory.SummaryPartID]; ok {
 		text += "\n\nThe block now: " + sum.Text

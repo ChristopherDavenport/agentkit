@@ -17,7 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   in memory meanwhile as one user message with provenance, leaving out
   the conversation's own writes; memory writes are based on what the
   model was shown. A fork's first request takes over its parent's held
-  instructions. `WithClock(now)` replaces the kit's clock, for tests
+  instructions. A child `ChildConfig` composes holds its instructions
+  the same way, with `Kit.MemoryNote` chained after its `BeforeTurn`.
+  `WithClock(now)` replaces the kit's clock, for tests
   and products with their own.
 
 ## v0.0.29 - 2026-12-10

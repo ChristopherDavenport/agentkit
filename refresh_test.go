@@ -12,6 +12,7 @@ import (
 	"github.com/ChristopherDavenport/agentmemory"
 	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/compact"
 	"github.com/ChristopherDavenport/openresponses"
@@ -454,6 +455,67 @@ func TestAForkTakesOverItsParentsHeldInstructions(t *testing.T) {
 			}
 			if after.Instructions != parent.Instructions {
 				t.Fatal("the parent's instructions changed under a held mode")
+			}
+		})
+	}
+}
+
+// A child ChildConfig composed holds its instructions as the parent
+// does: another session's write between its requests leaves them byte
+// for byte and is told to it as a note, and PartsFor still knows the
+// held text.
+func TestAChildConfigChildHoldsItsInstructions(t *testing.T) {
+	for _, mode := range heldModes {
+		t.Run(mode.name, func(t *testing.T) {
+			store := memStore(t, agentmemory.Entry{Scope: "user", Name: "likes-tea", Content: "tea, not coffee"})
+			write := agenttool.New("note", "write a note",
+				func(context.Context, agenttool.NoArgs) (string, error) {
+					return "ok", otherWrites(store, "likes-cake", "cake, always")
+				})
+			child := &scriptModel{turns: []func(*openresponses.Emitter) error{callTurn("note", `{}`)}}
+			kit, err := agentkit.New(t.Context(),
+				agentkit.WithModel(stubModel{}, "test-model"),
+				agentkit.WithInstructions("Be the parent."),
+				agentkit.WithMemory(store, "user"),
+				agentkit.WithInstructionRefresh(mode.r),
+				agentkit.WithClock(newFakeClock().now),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer kit.Close()
+			cfg, err := kit.ChildConfig(agentturn.Config{
+				Name: "explore", Instructions: "Explore.", Model: child, ModelName: "test-model",
+				Tools: []agenttool.Tool{write},
+			}, agentkit.PartMemory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n notes
+			if _, err := agentturn.New(n.wrap(cfg)).Prompt(t.Context(), openresponses.UserText("go")); err != nil {
+				t.Fatal(err)
+			}
+			reqs := child.requests()
+			if len(reqs) != 2 {
+				t.Fatalf("child requests = %d, want 2", len(reqs))
+			}
+			if reqs[1].Instructions != reqs[0].Instructions {
+				t.Fatalf("the child's instructions changed under a held mode:\n before: %q\n after:  %q", reqs[0].Instructions, reqs[1].Instructions)
+			}
+			got := n.list()
+			if len(got) != 1 || notesIn(reqs[1]) != 1 {
+				t.Fatalf("notes = %d (request carries %d), want 1", len(got), notesIn(reqs[1]))
+			}
+			if m, _ := unwrapMessage(got[0]); !strings.Contains(m.Text(), "cake, always") {
+				t.Fatalf("the note does not give the new entry: %q", m.Text())
+			}
+			prov, ok := agentturn.ProvenanceOf(got[0])
+			if !ok || len(prov.Layers) != 1 || prov.Layers[0].ID != agentmemory.PartID("user", "likes-cake") || prov.Layers[0].Source != agentkit.SourceMemory {
+				t.Fatalf("the note's provenance = %+v, want the new entry from memory", prov)
+			}
+			last, _ := kit.PartsFor(t.Context(), openresponses.Request{Instructions: reqs[1].Instructions})
+			if agentsession.JoinInstructions(last) != reqs[1].Instructions {
+				t.Fatalf("PartsFor(the child's held request) = %+v, want parts joining to what it sent", last)
 			}
 		})
 	}

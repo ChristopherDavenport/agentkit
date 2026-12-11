@@ -320,6 +320,9 @@ type Kit struct {
 	// WithSkillFilter, nil without one, which a child's BeforeModelCall
 	// runs over instructions a product rewrote; set by buildHooks.
 	refilter func(ctx context.Context, text string) string
+	// heldChild is Kit.heldFor over New's settings for a composition
+	// ChildConfig made, under a held Refresh; see Kit.childInstructions.
+	heldChild func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender
 
 	// compact is the compaction transform the kit built, nil without
 	// one, which folds for every conversation with no budget of its own;
@@ -1772,6 +1775,9 @@ func (k *Kit) buildHooks(s *settings) {
 		// After the skills' messages, so what memory changed is told
 		// last, nearest the call it is true for.
 		k.note = k.memoryNote(s, guards)
+		k.heldChild = func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender {
+			return k.heldFor(ctx, s, c, req, func(p *pinnedRender) []Part { return k.childCarried(c, base, p.carried) })
+		}
 		turn = append(turn, k.MemoryNote)
 	}
 	turn = append(turn, s.beforeTurn...)
