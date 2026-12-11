@@ -18,7 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the conversation's own writes; memory writes are based on what the
   model was shown. A fork's first request takes over its parent's held
   instructions. A child `ChildConfig` composes holds its instructions
-  the same way, with `Kit.MemoryNote` chained after its `BeforeTurn`.
+  the same way, with `Kit.MemoryNote` chained after its `BeforeTurn`,
+  apart from its parent's even when it records into no session of its
+  own. A conversation resumed while its cache is warm (always under
+  `RefreshNever`) restores the instructions its session's last model
+  response was sent with and the memory manifest in force there, so
+  its first request keeps the prefix and the note tells what changed.
   `WithClock(now)` replaces the kit's clock, for tests
   and products with their own.
 

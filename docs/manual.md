@@ -1647,8 +1647,9 @@ product's to decide before it composes the message.
 again. Under `RefreshEachCall()`, the default, nothing below applies:
 the `instructions` hook renders every request fresh. Under
 `RefreshNever()` or `RefreshWhenCold(ttl)` the hook holds each
-conversation's render, keyed by its grant scope and the session its run
-records into, and sends it byte for byte until the cached prefix is
+conversation's render, keyed by its grant scope, the session its run
+records into and, for a child `kit.ChildConfig` composes, the
+composition, and sends it byte for byte until the cached prefix is
 re-written anyway: a fold, a change of the request's model, tool list
 or first item, a memory block that no longer fits its share of the
 budget, a drop that flips, or, under `RefreshWhenCold`, the first call
@@ -1674,12 +1675,24 @@ a product that replaces `BeforeTurn` without chaining `kit.MemoryNote`
 gets a fresh render each call, as under `RefreshEachCall`: holding never
 hides a change. A memory write is then based on the held block and the
 notes since, and a fork's first request takes over its parent's held
-render. A child `kit.ChildConfig` composes is held the same way: its
+render. A conversation of the kit's own that holds nothing, as after a
+restart, takes the render its session's last model response was sent
+with, the configuration in force there, as its parts name them, and
+the memory manifest in force there as what the model was shown, with
+the response's time as its last call: resumed while its cache is warm
+(always under `RefreshNever`), its first request keeps the prefix and
+the note tells what changed since. A path with no response, parts or
+manifest renders fresh, as does a restored block over its budget
+share. A child `kit.ChildConfig` composes is held the same way: its
 `BeforeModelCall` holds its render per conversation, and the config it
-returns chains `kit.MemoryNote` after the child's own `BeforeTurn`:
+returns chains `kit.MemoryNote` after the child's own `BeforeTurn`,
+behind a first hook that marks the run as the composition's, so a child
+recorded in no session of its own holds apart from its parent (the
+`BeforeModelCall` marks it too, for a product that replaces
+`BeforeTurn`):
 
 ```go
-childCfg.BeforeTurn = agentturn.ChainBeforeTurn(childCfg.BeforeTurn, kit.MemoryNote)
+childCfg.BeforeTurn = agentturn.ChainBeforeTurn(markRun, childCfg.BeforeTurn, kit.MemoryNote)
 ```
 
 ## What the kit does that no line here covers

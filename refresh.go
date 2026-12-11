@@ -55,7 +55,9 @@ func RefreshEachCall() Refresh { return Refresh{} }
 // re-written anyway, by a fold, a change of the request's model or tool
 // list, a memory block that no longer fits its share of
 // [WithInstructionBudget] or a drop that flips, or a conversation the
-// kit holds nothing for. Then they are rendered fresh and held again. A
+// kit holds nothing for and whose session does not say what its last
+// request carried, [Kit.restorePin]. Then they are rendered fresh and
+// held again. A
 // change to memory meanwhile is told to the model by [Kit.MemoryNote];
 // a change to another part waits for the next fresh render.
 func RefreshNever() Refresh { return Refresh{mode: refreshNever} }
@@ -225,7 +227,7 @@ func (k *Kit) heldFor(ctx context.Context, s *settings, comp *childComposition, 
 	defer k.mu.Unlock()
 	p := k.pinFor(ctx, key)
 	switch {
-	case p == nil, p.comp != comp, p.folded, p.prefix != prefix:
+	case p == nil, p.comp != comp, p.folded, p.prefix != "" && p.prefix != prefix:
 		return nil
 	case p.noteRun != agentturn.RunIDFromContext(ctx) || p.noteTurn != agentturn.TurnFromContext(ctx):
 		return nil
@@ -234,7 +236,85 @@ func (k *Kit) heldFor(ctx context.Context, s *settings, comp *childComposition, 
 	case p.memory && !p.dropped && s.budget > 0 && !fits(p.carried, memoryShare(s.budget, now(p))):
 		return nil
 	}
-	p.last = stamp
+	p.last, p.prefix = stamp, prefix
+	return p
+}
+
+// restorePin is the instructions a conversation of the kit's own that
+// holds nothing held when its session was last written, read from the
+// session the run on ctx records into, [Kit.recorderFor]'s: what the
+// path's last model response was sent with, the configuration in force
+// at it, and the manifest of memory in force there as the view, with the
+// response's time as the conversation's last call. A conversation
+// resumed while its prompt cache is still warm then begins as it ended,
+// and [Kit.MemoryNote] tells it what changed in memory meanwhile;
+// whether the cache is warm is MemoryNote's decision, as for any held
+// conversation. It returns nil, so the call renders fresh, for a child's
+// run, a conversation with no session or no response on its path, a
+// configuration that does not name its parts, or a memory block the path
+// shows no manifest for; a held render that no longer fits the budget is
+// refused at the call, [Kit.heldFor].
+func (k *Kit) restorePin(ctx context.Context, s *settings) *pinnedRender {
+	if k.runComposition(ctx) != nil {
+		return nil
+	}
+	rec := k.recorderFor(ctx)
+	if rec == nil {
+		return nil
+	}
+	sess := k.sessionOf(ctx, rec, runSessionID(ctx, rec))
+	if sess == nil {
+		return nil
+	}
+	path := sess.Path(sess.Leaf())
+	last := -1
+	for i := len(path) - 1; i >= 0 && last < 0; i-- {
+		if _, ok := path[i].(*agentsession.ResponseEntry); ok {
+			last = i
+		}
+	}
+	if last < 0 {
+		return nil
+	}
+	sent, err := agentsession.BuildContext(path[:last+1])
+	if err != nil || len(sent.Settings.InstructionsParts) == 0 {
+		return nil
+	}
+	parts := sent.Settings.InstructionsParts
+	for _, part := range parts {
+		if part.ID == "" {
+			return nil
+		}
+	}
+	p := &pinnedRender{
+		sent:    parts,
+		base:    parts,
+		carried: parts,
+		text:    agentsession.JoinInstructions(parts),
+		last:    path[last].Base().Timestamp,
+	}
+	if p.text != sent.Settings.Instructions {
+		return nil
+	}
+	block := len(selectGroups(parts, map[string]bool{PartMemory: true})) > 0
+	if s.memStore != nil {
+		var f manifestFold
+		for _, e := range path[:last+1] {
+			if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agentmemory.ManifestNS {
+				f.apply(c)
+			}
+		}
+		if _, ok := f.inForce(); !ok {
+			return nil
+		}
+		p.man, p.memory = f.fold.Manifest(), true
+		p.dropped = droppedRender(p.man)
+		if block == p.dropped {
+			return nil
+		}
+	} else if block {
+		return nil
+	}
 	return p
 }
 
@@ -432,7 +512,15 @@ func (k *Kit) memoryNote(s *settings, guards guard.Chain) func(context.Context, 
 		p := k.pinFor(ctx, key)
 		if p == nil {
 			k.mu.Unlock()
-			return nil, nil
+			r := k.restorePin(ctx, s)
+			if r == nil {
+				return nil, nil
+			}
+			k.mu.Lock()
+			if p = k.pinFor(ctx, key); p == nil {
+				p = r
+				k.pins.put(key, p)
+			}
 		}
 		p.noteRun, p.noteTurn, p.thaw = info.RunID, info.Turn, false
 		if k.refresh.mode == refreshWhenCold && stamp.Sub(p.last) >= k.refresh.ttl {

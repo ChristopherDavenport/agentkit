@@ -595,3 +595,76 @@ func TestASessionlessChildHoldsApartFromItsParent(t *testing.T) {
 		})
 	}
 }
+
+// A conversation resumed by a new kit while its cache is warm begins
+// with the instructions its session last sent, byte for byte, though
+// another session wrote to memory meanwhile, and is told of the write
+// as one note; past RefreshWhenCold's lifetime it renders fresh.
+func TestAWarmResumeRestoresHeldInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		r     agentkit.Refresh
+		after time.Duration
+		held  bool
+	}{
+		{"never, much later", agentkit.RefreshNever(), 3 * time.Hour, true},
+		{"when cold, warm", agentkit.RefreshWhenCold(time.Hour), time.Minute, true},
+		{"when cold, cold", agentkit.RefreshWhenCold(time.Hour), 2 * time.Hour, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := profileStore(t)
+			sessions := agentsession.NewMemoryStore()
+			clock := &fakeClock{t: time.Now()}
+			build := func(model *scriptModel, session agentkit.Option) *agentkit.Kit {
+				kit, err := agentkit.New(t.Context(),
+					agentkit.WithModel(model, "test-model"),
+					agentkit.WithInstructions("PRODUCT"),
+					agentkit.WithTools(namedTool(t, "read")),
+					agentkit.WithMemory(store, "user"),
+					agentkit.WithInstructionRefresh(tc.r),
+					agentkit.WithClock(clock.now),
+					session,
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return kit
+			}
+			run := func(kit *agentkit.Kit, text string) {
+				agent := agentturn.New(kit.Config(), kit.AgentOptions()...)
+				defer kit.Attach(agent)()
+				if _, err := agent.Prompt(t.Context(), openresponses.UserText(text)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := &scriptModel{}
+			kit := build(first, agentkit.WithSession(sessions, agentsession.Header{CWD: t.TempDir()}))
+			run(kit, "go")
+			sid := kit.Session().ID()
+			_ = kit.Close()
+			recorded := first.requests()[0].Instructions
+
+			if err := otherWrites(store, "profile", "prefers Go"); err != nil {
+				t.Fatal(err)
+			}
+			clock.advance(tc.after)
+			second := &scriptModel{}
+			kit = build(second, agentkit.WithResumedSession(sessions, sid))
+			defer kit.Close()
+			run(kit, "again")
+			req := second.requests()[0]
+			if !tc.held {
+				if req.Instructions == recorded || !strings.Contains(req.Instructions, "prefers Go") || notesIn(req) != 0 {
+					t.Fatalf("a cold resume did not render fresh (notes %d): %q", notesIn(req), req.Instructions)
+				}
+				return
+			}
+			if req.Instructions != recorded {
+				t.Fatalf("the resumed conversation's instructions differ from the recorded ones:\n recorded: %q\n resumed:  %q", recorded, req.Instructions)
+			}
+			if n := notesIn(req); n != 1 {
+				t.Fatalf("the first request after the resume carries %d notes, want 1", n)
+			}
+		})
+	}
+}
