@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `WithClock(now)` replaces the kit's clock, for tests
   and products with their own.
 
+- Dependencies: requires agentturn and agentturn/session v0.0.52, up
+  from v0.0.49 (a child that stops without an answer tells its parent
+  what it had got to; peers in process), and agenttool and
+  agenttool/mcpclient v0.0.37, up from v0.0.36 (`CallResource`); examples/a2a requires agentturn/front/a2a and tools/a2a v0.0.52.
+
 ## v0.0.29 - 2026-12-10
 
 - Added: `WithForkAgent(name, description, call, opts...)` offers the
