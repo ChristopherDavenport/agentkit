@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.30 - 2026-12-11
 
 - Added: `WithInstructionRefresh(r)` with `RefreshEachCall()` (the
   default, as before), `RefreshNever()` and `RefreshWhenCold(ttl)`: the
