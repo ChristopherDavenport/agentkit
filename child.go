@@ -230,6 +230,17 @@ func (k *Kit) ChildConfig(cfg agentturn.Config, ids ...string) (agentturn.Config
 		hook = agentturn.ChainBeforeModelCall(hook, cfg.BeforeModelCall)
 	}
 	cfg.BeforeModelCall = hook
+	if k.refresh.held() {
+		// The child's instructions are held as the parent's are, so
+		// what changed in memory meanwhile is told to it the same way.
+		// The run is marked as the composition's first, so its held
+		// instructions are kept apart from its parent's, Kit.pinKey.
+		mark := func(ctx context.Context, _ agentturn.TurnStartInfo) (openresponses.Items, error) {
+			k.markChildRun(ctx, c)
+			return nil, nil
+		}
+		cfg.BeforeTurn = agentturn.ChainBeforeTurn(mark, cfg.BeforeTurn, k.MemoryNote)
+	}
 	if k.memory && (cfg.ToolProvider != nil || slices.ContainsFunc(cfg.Tools, func(t agenttool.Tool) bool { return t.Name() == agentmemory.ReadTool })) {
 		// The kit's rule for memory_read, [Kit.offerMemoryRead], on the
 		// child's tools: offered only while the composition's last
@@ -271,15 +282,25 @@ func (k *Kit) childInstructions(c *childComposition) func(context.Context, *open
 			}
 			return nil
 		}
+		if k.heldChild != nil {
+			k.markChildRun(ctx, c)
+			if p := k.heldChild(ctx, c, req, base); p != nil {
+				return k.sendHeldChild(ctx, req, c, p)
+			}
+		}
 		r, err := k.rerender(ctx, base, c.own, c.want)
 		if err != nil {
 			return err
 		}
 		parts := r.sent
+		lastOmitted := k.childOmitted(c.want, r.partOm, r.mcpOm, r.memOm)
+		if k.heldChild != nil {
+			k.pin(ctx, c, req, r, k.childCarried(c, r.base, r.sent), lastOmitted)
+		}
 
 		k.mu.Lock()
 		c.last = parts
-		c.lastOmitted = k.childOmitted(c.want, r.partOm, r.mcpOm, r.memOm)
+		c.lastOmitted = lastOmitted
 		c.dropped = r.memory && r.dropped
 		if r.memory {
 			if id := agentturn.RunIDFromContext(ctx); id != "" {

@@ -3,6 +3,35 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: `WithInstructionRefresh(r)` with `RefreshEachCall()` (the
+  default, as before), `RefreshNever()` and `RefreshWhenCold(ttl)`: the
+  held modes keep a conversation's instructions byte for byte between
+  requests while re-rendering them would re-write a cached prompt
+  prefix, and render them fresh when the prefix is re-written anyway (a
+  fold, another model or tool list, a block over its budget share, a
+  drop that flips) or, under `RefreshWhenCold`, once the cache has gone
+  cold. `Kit.MemoryNote`, chained into `BeforeTurn` after
+  `takeSkillMessages` under a held mode, tells the model what changed
+  in memory meanwhile as one user message with provenance, leaving out
+  the conversation's own writes; memory writes are based on what the
+  model was shown. A fork's first request takes over its parent's held
+  instructions. A child `ChildConfig` composes holds its instructions
+  the same way, with `Kit.MemoryNote` chained after its `BeforeTurn`,
+  apart from its parent's even when it records into no session of its
+  own. A conversation resumed while its cache is warm (always under
+  `RefreshNever`) restores the instructions its session's last model
+  response was sent with and the memory manifest in force there, so
+  its first request keeps the prefix and the note tells what changed.
+  `WithClock(now)` replaces the kit's clock, for tests
+  and products with their own.
+
+- Dependencies: requires agentturn and agentturn/session v0.0.52, up
+  from v0.0.49 (a child that stops without an answer tells its parent
+  what it had got to; peers in process), and agenttool and
+  agenttool/mcpclient v0.0.37, up from v0.0.36 (`CallResource`); examples/a2a requires agentturn/front/a2a and tools/a2a v0.0.52.
+
 ## v0.0.29 - 2026-12-10
 
 - Added: `WithForkAgent(name, description, call, opts...)` offers the

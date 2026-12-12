@@ -282,6 +282,22 @@ type Kit struct {
 	// it, and still refused when the budget had dropped the block.
 	rendered bounded[memoryRender]
 	saveBase bounded[memoryRender]
+	// refresh is [WithInstructionRefresh]'s mode and now [WithClock]'s
+	// clock. Under a held mode pins is each conversation's held
+	// instructions, keyed by [Kit.pinKey], forkPins the instructions a
+	// fork's session takes over at its first request, keyed by the
+	// fork's session ID, and note is [Kit.MemoryNote]'s function; see
+	// refresh.go.
+	refresh  Refresh
+	now      func() time.Time
+	note     func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error)
+	pins     bounded[*pinnedRender]
+	forkPins bounded[*pinnedRender]
+	// childRuns is the composition each run of a ChildConfig child is
+	// of, keyed by the run's ID, guarded by crmu rather than mu, since
+	// pinKey reads it with mu held or not; see Kit.markChildRun.
+	crmu      sync.Mutex
+	childRuns bounded[*childComposition]
 	// turnMarks is the user message each run's last turn opened under,
 	// keyed by the run's ID and kept by revokeOnUserMessage, which is what
 	// a skill grant made in that run is bound to; see userMark.
@@ -309,6 +325,9 @@ type Kit struct {
 	// WithSkillFilter, nil without one, which a child's BeforeModelCall
 	// runs over instructions a product rewrote; set by buildHooks.
 	refilter func(ctx context.Context, text string) string
+	// heldChild is Kit.heldFor over New's settings for a composition
+	// ChildConfig made, under a held Refresh; see Kit.childInstructions.
+	heldChild func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender
 
 	// compact is the compaction transform the kit built, nil without
 	// one, which folds for every conversation with no budget of its own;
@@ -468,7 +487,10 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		s.verdicts = chainVerdicts(observe, s.verdicts)
 	}
 
-	k := &Kit{memory: s.memStore != nil, writeTurn: make(chan struct{}, 1)}
+	k := &Kit{memory: s.memStore != nil, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
+	if k.now == nil {
+		k.now = time.Now
+	}
 	k.closeCtx, k.cancelClose = context.WithCancel(context.Background())
 	fail := func(err error) (*Kit, error) {
 		return nil, errors.Join(err, k.Close())
@@ -1485,7 +1507,11 @@ func (k *Kit) writeAsRendered(t agenttool.Tool) agenttool.Tool {
 		k.writing = w
 		k.mu.Unlock()
 		defer k.endWrite(w)
-		return t.Execute(ctx, call)
+		res, err := t.Execute(ctx, call)
+		if err == nil {
+			k.noteOwnWrite(ctx, res)
+		}
+		return res, err
 	})
 }
 
@@ -1750,6 +1776,15 @@ func (k *Kit) buildHooks(s *settings) {
 		// grants before it and then grants its own.
 		turn = append(turn, k.takeSkillMessages)
 	}
+	if k.refresh.held() {
+		// After the skills' messages, so what memory changed is told
+		// last, nearest the call it is true for.
+		k.note = k.memoryNote(s, guards)
+		k.heldChild = func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender {
+			return k.heldFor(ctx, s, c, req, func(p *pinnedRender) []Part { return k.childCarried(c, base, p.carried) })
+		}
+		turn = append(turn, k.MemoryNote)
+	}
 	turn = append(turn, s.beforeTurn...)
 	k.cfg.BeforeTurn = chain1(turn, agentturn.ChainBeforeTurn)
 
@@ -1956,6 +1991,7 @@ func (k *Kit) ClearCompactionBudgetFor(scope string) error {
 func (k *Kit) onFold(s *settings) func(context.Context, compact.Fold) error {
 	observe := s.foldObserver
 	return func(ctx context.Context, f compact.Fold) error {
+		k.markFolded(ctx)
 		if rec := k.recorderFor(ctx); rec != nil {
 			if err := rec.Fold(ctx, f); err != nil {
 				return err
@@ -2106,9 +2142,18 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 			return nil
 		}
 
+		if k.refresh.held() {
+			if p := k.heldFor(ctx, s, nil, req, func(p *pinnedRender) []Part { return k.carriedNow(s, base, p.carried) }); p != nil {
+				return k.sendHeld(ctx, req, p)
+			}
+		}
+
 		r, err := k.render(ctx, s, guards, base, nil, nil)
 		if err != nil {
 			return err
+		}
+		if k.refresh.held() {
+			k.pin(ctx, nil, req, r, r.base, nil)
 		}
 		var conv string
 		if r.memory && k.readOnDrop {
@@ -2144,6 +2189,66 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 		}
 		return nil
 	}
+}
+
+// carriedNow is what a request of the kit's own would carry now beside
+// its memory block, which bounds the block a held render keeps: base,
+// the parts as the kit holds them, with the skills group under
+// [WithSkillFilter] taken from heldCarried, the catalogue the held
+// render filtered for its conversation, since base keeps the whole one.
+func (k *Kit) carriedNow(s *settings, base, heldCarried []Part) []Part {
+	if s.skillFilter == nil {
+		return base
+	}
+	return withGroup(base, PartSkills, selectGroups(heldCarried, map[string]bool{PartSkills: true}), k.order)
+}
+
+// sendHeld sends req the instructions p holds for its conversation, as
+// [Kit.instructions] sends a fresh render: the kit's parts, omissions
+// and memory state become the held render's, the run's memory writes
+// are based on the view p holds, the held block and the notes since,
+// which is recorded as the manifest in force, and the memory tools are
+// trimmed as the held block's drop says.
+func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinnedRender) error {
+	var conv string
+	run := agentturn.RunIDFromContext(ctx)
+	k.mu.Lock()
+	memory, dropped := p.memory, p.dropped
+	k.mu.Unlock()
+	if memory && k.readOnDrop {
+		conv = k.GrantScope(ctx)
+	}
+
+	k.mu.Lock()
+	text, view := p.text, p.man
+	k.parts = p.sent
+	k.partOmitted = p.partOm
+	if k.mcpParts {
+		k.mcpOmitted = p.mcpOm
+	}
+	if memory {
+		k.manifest, k.memOmitted, k.memDropped = view, p.memOm, dropped
+		if conv != "" {
+			k.convDropped.put(conv, dropped)
+		}
+		if run != "" {
+			k.rendered.put(run, memoryRender{man: view, dropped: dropped})
+		}
+	}
+	k.mu.Unlock()
+	if memory {
+		if err := k.record(ctx, view); err != nil {
+			return err
+		}
+	}
+
+	req.Instructions = text
+	if dropped {
+		req.Tools = withoutMemoryWrites(req.Tools)
+	} else if k.readOnDrop {
+		req.Tools = withoutMemoryRead(req.Tools)
+	}
+	return nil
 }
 
 // rendered is one render of the parts for a request: base as the
@@ -3412,7 +3517,7 @@ func (k *Kit) Parts() []Part {
 // the other run's render gets nil and is recorded as a string, which is
 // what the recorder does with parts that do not join. It is safe on a
 // nil kit, which composes nothing.
-func (k *Kit) PartsFor(_ context.Context, req openresponses.Request) ([]agentsession.InstructionPart, []agentsession.OmittedPart) {
+func (k *Kit) PartsFor(ctx context.Context, req openresponses.Request) ([]agentsession.InstructionPart, []agentsession.OmittedPart) {
 	if k == nil {
 		return nil, nil
 	}
@@ -3430,6 +3535,12 @@ func (k *Kit) PartsFor(_ context.Context, req openresponses.Request) ([]agentses
 		parts = k.firstFor(req.Instructions)
 		omissions = [][]Omission{k.omitted, k.firstPartOmitted, k.firstMCPOmitted, k.firstOmitted}
 	default:
+		// Instructions a conversation holds under a held Refresh, the
+		// kit's own or a child's.
+		if held, om := k.pinnedParts(ctx, req.Instructions); held != nil {
+			parts, omissions = held, om
+			break
+		}
 		// A child's, composed by ChildConfig: its config's text or its
 		// last request's.
 		var om []Omission

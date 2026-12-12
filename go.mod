@@ -8,10 +8,10 @@ require (
 	github.com/ChristopherDavenport/agentsession v0.0.45
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.36
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.36
-	github.com/ChristopherDavenport/agentturn v0.0.49
-	github.com/ChristopherDavenport/agentturn/session v0.0.49
+	github.com/ChristopherDavenport/agenttool v0.0.37
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.37
+	github.com/ChristopherDavenport/agentturn v0.0.52
+	github.com/ChristopherDavenport/agentturn/session v0.0.52
 	github.com/ChristopherDavenport/openresponses v0.0.23
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
