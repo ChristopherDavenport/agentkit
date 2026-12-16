@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
@@ -195,5 +196,20 @@ func TestAChildStartsAServer(t *testing.T) {
 	}
 	if got := toolNames(kit.Config().ResolveTools(t.Context())); !slices.Equal(got, before) {
 		t.Errorf("the parent is offered %v, want %v", got, before)
+	}
+}
+
+// Design test 10: a policy deny bounds a resume's start too.
+func TestAResumeStartsNoDeniedServer(t *testing.T) {
+	for _, deny := range []string{"mcp__web", "mcp__web__*"} {
+		sessions := agentsession.NewMemoryStore()
+		id, _ := recordedLoad(t, sessions)
+		w := web()
+		lazyKit(t, stubModel{}, []*lazyServer{w},
+			agentkit.WithResumedSession(sessions, id),
+			agentkit.WithPolicy(agentpolicy.Policy{Default: agentpolicy.Allow(), Deny: []agentpolicy.Rule{{Tool: deny}}}, nil))
+		if w.dials.Load() != 0 {
+			t.Errorf("deny %s: New dialed the denied server", deny)
+		}
 	}
 }

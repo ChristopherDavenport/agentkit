@@ -3,6 +3,27 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: `WithDeferredMCP(servers...)` and `DeferredMCP`, MCP servers the
+  kit starts at their first use, under `WithToolSearch`. Until then a
+  server is one line of `tool_search`'s listing, its prefix and
+  description; loading that name, or a tool under the prefix and `__`,
+  or `Kit.StartMCP`, starts it, once, bounded by `Timeout`
+  (`DefaultMCPStartTimeout`), and `OnStart` is told how it went. Its
+  tools are always held, its label is `mcp:<Name>`, and it keeps its
+  place among the sources whatever order servers start in. A bare deny of
+  its prefix, or of `<prefix>__*`, takes it off the listing and refuses
+  the load. `New` starts the servers a resumed conversation has a loaded
+  tool of; a conversation `New` did not open calls
+  `Kit.ToolSearch().StartLoaded`. `Kit.Offer` offers none of their tools.
+- Added: `ToolSearchServer`, `ToolSearchServers` and
+  `ToolSearch.StartLoaded`, the same for a `ToolSearch` built by hand.
+- Changed: `ToolSearchListing` takes `ToolSearchServer`s as a variadic
+  argument, listing those not started after the tools. Without any, its
+  text is as before; the change breaks only code that holds the function
+  as a value of its old type.
+
 ## v0.0.30 - 2026-12-11
 
 - Added: `WithInstructionRefresh(r)` with `RefreshEachCall()` (the

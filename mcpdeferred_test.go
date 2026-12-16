@@ -218,6 +218,7 @@ func TestLoadingADeferredServer(t *testing.T) {
 	model := &scriptModel{turns: []func(*openresponses.Emitter) error{
 		callTurn(agentkit.ToolSearchTool, `{"query":"select:mcp__web"}`),
 		callTurn(agentkit.ToolSearchTool, `{"query":"select:mcp__mail"}`),
+		callTurn("mcp__mail__send", `{}`),
 	}}
 	kit := lazyKit(t, model, []*lazyServer{w, m})
 	agent := agentturn.New(kit.Config())
@@ -225,8 +226,12 @@ func TestLoadingADeferredServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := model.requests()
-	if len(reqs) != 3 {
-		t.Fatalf("%d requests, want 3", len(reqs))
+	if len(reqs) != 4 {
+		t.Fatalf("%d requests, want 4", len(reqs))
+	}
+	// The server outlives its start: the loaded tool's call reaches it.
+	if sent := asJSON(t, reqs[3].Input); !strings.Contains(sent, `"output":"ok"`) {
+		t.Errorf("the call of the loaded tool did not answer:\n%s", sent)
 	}
 	first := []string{"read", agentkit.ToolSearchTool}
 	for i, want := range [][]string{first, first, append(slices.Clone(first), "mcp__mail__send")} {
@@ -673,5 +678,18 @@ func TestTheListingWithoutServersIsUnchanged(t *testing.T) {
 		if got != want {
 			t.Errorf("listing = %q, want %q", got, want)
 		}
+	}
+}
+
+// A handoff team's agents have no tool search, so they are offered none
+// of a deferred server's tools, running or not.
+func TestOfferLeavesDeferredServersOut(t *testing.T) {
+	m := mail()
+	kit := lazyKit(t, stubModel{}, []*lazyServer{m})
+	if err := kit.StartMCP(t.Context(), "mcp:mail"); err != nil {
+		t.Fatal(err)
+	}
+	if got := toolNames(kit.Offer(t.Context(), "", nil)); !slices.Equal(got, []string{"read"}) {
+		t.Errorf("Offer = %v, want read alone", got)
 	}
 }

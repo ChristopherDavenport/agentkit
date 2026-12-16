@@ -34,9 +34,9 @@ and no fold is recorded.
 | `Model`, `ModelName` | `WithModel` | assign them; the kit builds no adapter, so a model that is an `openresponses.ClientAdapter` over a provider's own API is the product's `client.AsAdapter(openresponses.WithProviderSlugs())`, which leaves out an item under another provider's slug that the loop keeps (`Config.Model`'s doc, agentturn v0.0.35) |
 | `Request`, `RequestExtra`, `Reasoning`, `Text`, `MaxTurns`, `Filter` | `WithRequest`, `WithRequestExtra`, `WithReasoning`, `WithText`, `WithMaxTurns`, `WithFilter` | assign them; the kit copies them through and owns no member of any |
 | `Retry`, `ToolExecution`, `MaxParallelTools` | `WithRetry`, `WithToolExecution`, `WithMaxParallelTools` | assign them; the kit contests none of them and reads none of them |
-| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
+| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
-| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
+| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
 | `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` — see below |
 | `BeforeModelCall` | `WithMemory`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
 | `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
@@ -502,6 +502,62 @@ the held tools it names, any other query loads the best keyword matches
 none. The loop asks the provider once per turn, so a loaded tool is in
 the next request, and the recorder writes the list that grew as
 `tools_added`.
+
+A server started at its first use, `WithDeferredMCP`, is the product's
+own list of servers not yet dialed, given to the same `search` as
+`agentkit.ToolSearchServers`. `tool_search` lists each as one line, and
+calls its `Start` when a call loads its name, or a tool under it; a
+keyword search starts nothing. No server not started is ever a tool:
+
+```go
+var lazy []*lazyServer // the product's: a prefix, a description, one start
+
+// named is a tool by its name alone, for asking the policy about a name.
+named := func(name string) agenttool.Tool {
+	return agenttool.New(name, "", func(context.Context, agenttool.NoArgs) (string, error) { return "", nil })
+}
+servers := func(ctx context.Context) []agentkit.ToolSearchServer {
+	var out []agentkit.ToolSearchServer
+	for _, sv := range lazy {
+		// The policy's offer filter on the server's prefix, and on the
+		// name a deny of all its tools is written as; both must pass.
+		names := []agenttool.Tool{named(sv.prefix), named(sv.prefix + "__*")}
+		offered := engine.ToolProvider(func(context.Context) []agenttool.Tool { return names })(
+			agentpolicy.ContextWithGrantScope(ctx, scopeOf(ctx)))
+		if len(offered) != len(names) {
+			continue
+		}
+		out = append(out, agentkit.ToolSearchServer{
+			Name:        sv.prefix, // mcpclient.WithPrefix(sv.prefix), when dialed
+			Description: sv.description,
+			Started:     sv.remote.Load() != nil,
+			Start: func(ctx context.Context) ([]string, error) {
+				// One start in flight, on a context of the product's: ctx
+				// ends the wait and not the start.
+				remote, err := sv.start(ctx)
+				if err != nil || isBig(remote.Tools()) {
+					return nil, err // a big server's tools are listed
+				}
+				return toolNames(remote.Tools()), nil // a small one's loaded
+			},
+		})
+	}
+	return out
+}
+search = agentkit.NewToolSearch(held, scopeOf,
+	agentkit.ToolSearchSeed(seed), agentkit.ToolSearchTrust(trust), // as above
+	agentkit.ToolSearchServers(servers))
+// Before a resumed conversation's first run, outside any hook, since a
+// recorder calls the ToolProvider while it holds its lock:
+search.StartLoaded(ctx)
+```
+
+In `unionNow`, a started server's tools sit at its place among the
+sources, whatever order the servers started in, and `isHeld` is true for
+all of them, so no tool joins ahead of `tool_search`. The trust the
+listing reads takes each server not started's description as well. The
+dial, its timeout, the check for a clash of names as `AddMCP` makes it,
+and closing a server are the product's, as for any server it dials.
 
 `grant` is `WithSkillGrants`, under "What the kit does" below. The
 product's wrapper runs inside it, so what `grant` wraps is the tool the
