@@ -35,7 +35,11 @@ type DeferredMCP struct {
 	Reads []agenttool.Label
 	// Transport makes the connection's transport, at the start. ctx
 	// ends when the kit closes, when the Timeout passes and when the
-	// start is over, and Transport returns when it does.
+	// start is over. Transport runs on a goroutine of its own, and one
+	// that has not returned when ctx ends is left behind: the start fails
+	// with ctx's error, and a transport it returns later is dropped, never
+	// connected. It may so still be running when a later start calls it
+	// again, and it releases what it holds when ctx ends.
 	Transport func(context.Context) (sdk.Transport, error)
 	// Options are the connection's, as [WithMCPTransport] takes them.
 	Options []mcpclient.Option
@@ -46,7 +50,10 @@ type DeferredMCP struct {
 	// on a goroutine of its own with none of the kit's locks held. ctx
 	// is the first caller's without its cancellation. For a start New
 	// makes it may run before New has returned: a product that needs the
-	// Kit there waits for its own signal.
+	// Kit there waits for its own signal. [Kit.Close] does not wait for
+	// it, so it may run after Close has returned, and a start that failed
+	// may be followed by another before its OnStart has run, so the calls
+	// of two starts may arrive out of order.
 	OnStart func(ctx context.Context, remote *mcpclient.Remote, err error)
 }
 
@@ -71,13 +78,21 @@ type DeferredMCP struct {
 //
 // The policy's offer filter is applied to a server's Prefix, and to
 // "<Prefix>__*" taken literally, as to a tool's name: a bare deny of
-// either takes the server off the listing and refuses the load. tool_search
-// stays read-only and replay-safe: the policy's admitting the server's
-// name is the permission to start it.
+// either takes the server off the listing and refuses the load. A deny of
+// the Prefix alone keeps the model from starting the server and denies
+// none of its tools: once it runs, by [Kit.StartMCP] or a conversation
+// whose policy allows it, they are listed and loadable. A deny of
+// "<Prefix>__*" is what denies them. tool_search stays read-only and
+// replay-safe: the policy's admitting the server's name is the permission
+// to start it.
 //
 // A resumed conversation that has a loaded tool of a server has it
-// started by New. One that runs a conversation New did not open
-// ([Kit.Attach], a served caller) calls
+// started by New. That is after the parts of the instructions were sized,
+// so under [WithInstructionBudget] its tools' lines in the listing can
+// take the instructions past the budget the AGENTS.md files were sized
+// for; the servers' instructions that find no room are omitted, and the
+// memory block is sized again. A product that runs a conversation New did
+// not open ([Kit.Attach], a served caller) calls
 // Kit.ToolSearch().StartLoaded with that conversation's context before
 // its run, outside any hook; without it the request goes out without
 // those tools, and the model loads them again. A handoff team's agents
@@ -125,6 +140,9 @@ type mcpStart struct {
 	// failed, with err set.
 	done chan struct{}
 	err  error
+	// joined counts the callers that have waited for this start, under the
+	// server's mu. Tests read it.
+	joined int
 }
 
 // errStartAfterClose is a deferred server's start on a kit that has
@@ -274,6 +292,7 @@ func (k *Kit) startDeferred(ctx context.Context, dv *deferredServer) error {
 		dv.flight = f
 		go k.runStart(context.WithoutCancel(ctx), dv, f)
 	}
+	f.joined++
 	dv.mu.Unlock()
 	select {
 	case <-f.done:
@@ -317,7 +336,7 @@ func (k *Kit) dialDeferred(dv *deferredServer) (*mcpclient.Remote, error) {
 	}
 	ctx, cancel := context.WithTimeout(k.closeCtx, timeout)
 	defer cancel()
-	t, err := dv.d.Transport(ctx)
+	t, err := transportWithin(ctx, dv.d.Transport)
 	if err == nil && t == nil {
 		err = errors.New("the Transport func returned none")
 	}
@@ -327,6 +346,32 @@ func (k *Kit) dialDeferred(dv *deferredServer) (*mcpclient.Remote, error) {
 	// The prefix last, so it is the server's whatever Options say.
 	opts := append(slices.Clone(dv.d.Options), mcpclient.WithPrefix(dv.prefix))
 	return k.connectAs(ctx, mcpDial{transport: t, opts: opts}, dv.label)
+}
+
+// transportWithin is what open returns, or ctx's error once ctx ends. open
+// runs on a goroutine of its own, so one that ignores ctx holds no start: a
+// transport it returns after ctx has ended is dropped, never connected.
+func transportWithin(ctx context.Context, open func(context.Context) (sdk.Transport, error)) (sdk.Transport, error) {
+	type opened struct {
+		t   sdk.Transport
+		err error
+	}
+	// Buffered, so a result nobody waits for does not keep the goroutine.
+	result := make(chan opened, 1)
+	go func() {
+		t, err := open(ctx)
+		result <- opened{t, err}
+	}()
+	select {
+	case r := <-result:
+		// Both may be ready, and select takes either.
+		if r.err == nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return r.t, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // publishDeferred adds the connected server to the kit in its place,
@@ -361,8 +406,10 @@ func (k *Kit) publishDeferred(ctx context.Context, dv *deferredServer, remote *m
 }
 
 // awaitStarts waits for the starts in flight, which Close has ended, to
-// add their server or give it up, for mcpWaitDelay at most: one whose
-// Transport does not return by then closes its own server when it does.
+// add their server or give it up, for mcpWaitDelay at most: one still
+// connecting by then, over a transport that ignores its context, closes its
+// own server when it has connected. A Transport func holds no start past
+// its context (transportWithin).
 func (k *Kit) awaitStarts() {
 	var flights []*mcpStart
 	for _, dv := range k.deferredMCP {

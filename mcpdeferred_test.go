@@ -3,11 +3,13 @@ package agentkit_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ChristopherDavenport/agentkit"
@@ -27,9 +29,8 @@ type lazyServer struct {
 	tools        []string
 	instructions string
 	// gate, when set, holds a start until it is closed, or until the
-	// start's context ends unless deaf.
+	// start's context ends.
 	gate chan struct{}
-	deaf bool
 	// failures is how many starts to fail first.
 	failures atomic.Int32
 	dials    atomic.Int32
@@ -45,14 +46,10 @@ func (l *lazyServer) deferred(t *testing.T) agentkit.DeferredMCP {
 		Transport: func(ctx context.Context) (sdk.Transport, error) {
 			l.dials.Add(1)
 			if l.gate != nil {
-				if l.deaf {
-					<-l.gate
-				} else {
-					select {
-					case <-l.gate:
-					case <-ctx.Done():
-						return nil, ctx.Err()
-					}
+				select {
+				case <-l.gate:
+				case <-ctx.Done():
+					return nil, ctx.Err()
 				}
 			}
 			if l.failures.Add(-1) >= 0 {
@@ -282,21 +279,31 @@ func TestOneStartForConcurrentLoads(t *testing.T) {
 	w.gate = make(chan struct{})
 	kit := lazyKit(t, stubModel{}, []*lazyServer{w})
 
+	// waiting returns once n callers wait for the start.
+	waiting := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); agentkit.StartJoined(kit, "mcp:web") < n; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d callers do not wait for the start", n)
+			}
+		}
+	}
 	first, cancel := context.WithCancel(t.Context())
 	errs := make(chan error, 2)
 	go func() {
 		_, err := load(first, kit, "select:mcp__web")
 		errs <- err
 	}()
-	for w.dials.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
+	waiting(1)
 	outs := make(chan string, 1)
 	go func() {
 		out, err := load(childContext(t, kit, "1"), kit, "select:mcp__web__fetch")
 		outs <- out
 		errs <- err
 	}()
+	// The second caller has joined the start before the first leaves it and
+	// before it can end.
+	waiting(2)
 	cancel()
 	if err := <-errs; err == nil || !strings.Contains(err.Error(), context.Canceled.Error()) {
 		t.Errorf("the cancelled caller got %v", err)
@@ -425,62 +432,174 @@ func TestStartOrderChangesNoOrder(t *testing.T) {
 	}
 }
 
-// Design test 9: Close ends a start in flight, and waits for one whose
-// Transport ignores its context only so long.
-func TestCloseDuringAStart(t *testing.T) {
-	for _, deaf := range []bool{false, true} {
-		w := web()
-		w.gate, w.deaf = make(chan struct{}), deaf
-		kit := lazyKit(t, stubModel{}, []*lazyServer{w})
+// countedTransport counts the connections asked of it, and refuses each.
+type countedTransport struct{ connects *atomic.Int32 }
+
+func (c countedTransport) Connect(context.Context) (sdk.Connection, error) {
+	c.connects.Add(1)
+	return nil, errors.New("refused")
+}
+
+// heldTransport is still connecting until release is closed, once its
+// context has ended unless deaf.
+type heldTransport struct {
+	connecting, release chan struct{}
+	deaf                bool
+	returned            *atomic.Bool
+}
+
+func newHeldTransport(deaf bool) heldTransport {
+	return heldTransport{connecting: make(chan struct{}), release: make(chan struct{}), deaf: deaf, returned: new(atomic.Bool)}
+}
+
+func (h heldTransport) Connect(ctx context.Context) (sdk.Connection, error) {
+	close(h.connecting)
+	if !h.deaf {
+		<-ctx.Done()
+	}
+	<-h.release
+	h.returned.Store(true)
+	return nil, errors.New("given up")
+}
+
+// kitOver is a kit with one deferred server, web, whose transport open makes.
+func kitOver(t *testing.T, timeout time.Duration, open func(context.Context) (sdk.Transport, error)) *agentkit.Kit {
+	t.Helper()
+	kit, err := agentkit.New(t.Context(), agentkit.WithModel(stubModel{}, "m"), agentkit.WithToolSearch(bySize),
+		agentkit.WithDeferredMCP(agentkit.DeferredMCP{Name: "web", Timeout: timeout, Transport: open}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kit.Close() })
+	return kit
+}
+
+// Design test 9: Close ends a start in flight and returns once the start has
+// ended. synctest.Wait returns with every goroutine blocked, so a Close that
+// waited for nothing has returned by then.
+func TestCloseWaitsForAStartInFlight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHeldTransport(false)
+		kit := kitOver(t, 0, func(context.Context) (sdk.Transport, error) { return h, nil })
 		started := make(chan error, 1)
 		go func() { started <- kit.StartMCP(t.Context(), "mcp:web") }()
-		for w.dials.Load() == 0 {
-			time.Sleep(time.Millisecond)
+		<-h.connecting
+		closed := make(chan error, 1)
+		go func() { closed <- kit.Close() }()
+		synctest.Wait()
+		select {
+		case err := <-closed:
+			t.Error("Close returned with the start still connecting")
+			closed <- err
+		default:
 		}
-		if deaf {
-			// Returns, with a transport, while Close waits.
-			time.AfterFunc(50*time.Millisecond, func() { close(w.gate) })
-		}
-		if err := kit.Close(); err != nil {
+		close(h.release)
+		if err := <-closed; err != nil {
 			t.Error(err)
 		}
-		if err := <-started; err == nil || !strings.Contains(err.Error(), "after Close") {
-			t.Errorf("deaf %v: the start = %v", deaf, err)
+		if !h.returned.Load() {
+			t.Error("Close returned before the start had ended")
 		}
-		w.waitClosed(t)
+		if err := <-started; err == nil || !strings.Contains(err.Error(), "after Close") {
+			t.Errorf("the start = %v", err)
+		}
 		if len(kit.MCPServers()) != 0 {
-			t.Errorf("deaf %v: servers after Close: %v", deaf, mcpLabels(kit))
+			t.Errorf("servers after Close: %v", mcpLabels(kit))
 		}
 		if err := kit.StartMCP(t.Context(), "mcp:web"); err == nil {
-			t.Errorf("deaf %v: a start after Close is no error", deaf)
+			t.Error("a start after Close is no error")
 		}
+	})
+}
+
+// Design test 9: a transport made as the kit closes, or after, is never
+// connected, whether the Transport func waits for its context or ignores it.
+func TestCloseDuringAStart(t *testing.T) {
+	for _, deaf := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deaf=%v", deaf), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var connects atomic.Int32
+				inside, gate := make(chan struct{}), make(chan struct{})
+				kit := kitOver(t, 0, func(ctx context.Context) (sdk.Transport, error) {
+					close(inside)
+					if deaf {
+						<-gate
+					} else {
+						<-ctx.Done()
+					}
+					return countedTransport{&connects}, nil
+				})
+				started := make(chan error, 1)
+				go func() { started <- kit.StartMCP(t.Context(), "mcp:web") }()
+				<-inside
+				if err := kit.Close(); err != nil {
+					t.Error(err)
+				}
+				// A deaf Transport returns only now, after Close has.
+				close(gate)
+				synctest.Wait()
+				if n := connects.Load(); n != 0 {
+					t.Errorf("%d connections were made", n)
+				}
+				if err := <-started; err == nil || !strings.Contains(err.Error(), "after Close") {
+					t.Errorf("the start = %v", err)
+				}
+				if len(kit.MCPServers()) != 0 {
+					t.Errorf("servers after Close: %v", mcpLabels(kit))
+				}
+			})
+		})
 	}
 }
 
-func TestCloseGivesUpOnATransportThatDoesNotReturn(t *testing.T) {
-	w := web()
-	w.gate, w.deaf = make(chan struct{}), true
-	kit := lazyKit(t, stubModel{}, []*lazyServer{w})
-	started := make(chan error, 1)
-	go func() { started <- kit.StartMCP(t.Context(), "mcp:web") }()
-	for w.dials.Load() == 0 {
-		time.Sleep(time.Millisecond)
-	}
-	closed := make(chan error, 1)
-	go func() { closed <- kit.Close() }()
-	select {
-	case err := <-closed:
-		if err != nil {
+// Close waits only so long for a start whose transport ignores its context
+// while it connects. The wait passes at once on the bubble's clock.
+func TestCloseGivesUpOnAConnectThatDoesNotReturn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHeldTransport(true)
+		kit := kitOver(t, 0, func(context.Context) (sdk.Transport, error) { return h, nil })
+		started := make(chan error, 1)
+		go func() { started <- kit.StartMCP(t.Context(), "mcp:web") }()
+		<-h.connecting
+		if err := kit.Close(); err != nil {
 			t.Error(err)
 		}
-	case <-time.After(20 * time.Second):
-		t.Fatal("Close waited for a Transport that ignores its context")
-	}
-	close(w.gate)
-	if err := <-started; err == nil {
-		t.Error("the start succeeded on a closed kit")
-	}
-	w.waitClosed(t)
+		if h.returned.Load() {
+			t.Error("the connection was not held")
+		}
+		close(h.release)
+		if err := <-started; err == nil || !strings.Contains(err.Error(), "after Close") {
+			t.Errorf("the start = %v", err)
+		}
+	})
+}
+
+// A Transport that ignores its context holds no start: the start ends at its
+// Timeout, what the Transport returns later is never connected, and the
+// server may be started again.
+func TestATransportThatIgnoresItsContext(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var dials, connects atomic.Int32
+		kit := kitOver(t, time.Second, func(context.Context) (sdk.Transport, error) {
+			if dials.Add(1) == 1 {
+				<-release
+				return countedTransport{&connects}, nil
+			}
+			return nil, errors.New("the server is down")
+		})
+		if err := kit.StartMCP(t.Context(), "mcp:web"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a start past its Timeout = %v", err)
+		}
+		if err := kit.StartMCP(t.Context(), "mcp:web"); err == nil || !strings.Contains(err.Error(), "the server is down") {
+			t.Errorf("the next start = %v, want a new one", err)
+		}
+		close(release)
+		synctest.Wait()
+		if n := connects.Load(); n != 0 {
+			t.Errorf("%d connections were made of a transport returned late", n)
+		}
+	})
 }
 
 // Design test 9: a tool that clashes refuses the start and closes the
