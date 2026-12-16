@@ -319,7 +319,7 @@ func (k *Kit) dialDeferred(dv *deferredServer) (*mcpclient.Remote, error) {
 	defer cancel()
 	t, err := dv.d.Transport(ctx)
 	if err == nil && t == nil {
-		err = errors.New("Transport returned no transport")
+		err = errors.New("the Transport func returned none")
 	}
 	if err != nil {
 		return nil, fmt.Errorf("agentkit: making the transport of MCP server %s: %w", dv.label, err)
