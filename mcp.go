@@ -135,7 +135,8 @@ type MCPServer struct {
 }
 
 // MCPServers lists the MCP servers the kit holds: New's, in the order
-// they were given, then those [Kit.AddMCP] and [Kit.AddMCPTransport]
+// they were given, then those of [WithDeferredMCP] that have started, in
+// the order they were given, then those [Kit.AddMCP] and [Kit.AddMCPTransport]
 // connected and [Kit.RemoveMCP] has not removed, in the order they were
 // added. It is how a product reaches what a server offers beside its
 // tools, its resources, prompts and instructions, through the remote,
@@ -147,9 +148,14 @@ type MCPServer struct {
 func (k *Kit) MCPServers() []MCPServer {
 	k.mcpMu.Lock()
 	defer k.mcpMu.Unlock()
-	out := make([]MCPServer, 0, len(k.remotes)+len(k.added))
+	out := make([]MCPServer, 0, len(k.remotes)+len(k.deferredMCP)+len(k.added))
 	for i, r := range k.remotes {
 		out = append(out, MCPServer{Label: k.remoteLabels[i], Remote: r})
+	}
+	for _, dv := range k.deferredMCP {
+		if r := dv.remote.Load(); r != nil {
+			out = append(out, MCPServer{Label: dv.label, Remote: r})
+		}
 	}
 	for _, a := range k.added {
 		out = append(out, MCPServer{Label: a.label, Remote: a.remote})

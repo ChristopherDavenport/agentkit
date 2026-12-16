@@ -48,6 +48,14 @@ third party's text after the repository's would take the last word;
 the instructions from `mcp` on change once per server that way, at a
 request whose tools changed already.
 
+A server `WithDeferredMCP` names has its place from `New`: after the
+servers `New` dialed and ahead of those `AddMCP` connects, in the order
+given. Until it starts it has no tools and no instructions there, and
+the order servers are started in moves no tool, no line of the listing
+and no part. In the listing the servers not started follow the held
+tools, in the same order, and a start takes a server's line out and puts
+its tools in at its place among the tools.
+
 **`tool_search` follows `mcp`.** It is a catalogue too, of tools by
 name and summary, and it moves only when the held tools do, never when
 one is loaded, so it sits early, in the prefix a provider caches, ahead

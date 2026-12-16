@@ -53,6 +53,9 @@ type source struct {
 	// own is the kit's wrapper for this source's tools, applied after
 	// the product's; nil for none. The skill grant is the one there is.
 	own func(agenttool.Tool) agenttool.Tool
+	// deferredMCP marks a [DeferredMCP]'s place, which [Kit.Offer] leaves
+	// out, having no tool search to load from it.
+	deferredMCP bool
 
 	// wrapped holds tools wrapped once, in [toolSet.prepare], for a
 	// fixed source; it is nil for a live one, which is wrapped each

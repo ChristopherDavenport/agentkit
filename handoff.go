@@ -5,8 +5,10 @@ import (
 	"slices"
 
 	"github.com/ChristopherDavenport/agentpolicy"
+	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/openresponses"
 )
 
 // HandoffSource is the source label [Kit.Offer] gives the tools a
@@ -20,10 +22,39 @@ const HandoffSource = "handoff"
 // offered, beside the transfers, through the kit's filter, wrappers,
 // conflict check and policy, once. An agent built from it outside such
 // a team is offered no tool of the kit's.
+//
+// Under [WithToolSearch] its instructions have no [PartToolSearch],
+// neither the configuration's nor a request's: [Kit.Offer] gives the
+// agent every held tool and no tool_search, so there is nothing to load.
 func (k *Kit) TeamConfig() agentturn.Config {
 	cfg := k.Config()
 	cfg.ToolProvider = nil
+	if k.search == nil {
+		return cfg
+	}
+	k.mu.Lock()
+	cfg.Instructions = agentsession.JoinInstructions(withGroup(k.first, PartToolSearch, nil, k.order))
+	k.mu.Unlock()
+	if hook := cfg.BeforeModelCall; hook != nil {
+		cfg.BeforeModelCall = func(ctx context.Context, req *openresponses.Request) error {
+			return hook(context.WithValue(ctx, teamAgentKey{k}, true), req)
+		}
+	}
 	return cfg
+}
+
+// teamAgentKey marks the context of a model call of an agent built from
+// the kit's [Kit.TeamConfig].
+type teamAgentKey struct{ k *Kit }
+
+// listing is [PartToolSearch] as the kit renders it for a model call:
+// the [ToolSearch]'s, and nothing for a team agent's, which has no
+// tool_search.
+func (k *Kit) listing(ctx context.Context) (PartRender, error) {
+	if ctx.Value(teamAgentKey{k}) != nil {
+		return PartRender{}, nil
+	}
+	return k.search.Part(ctx)
 }
 
 // Offer is the kit's offer of tools over a handoff team's list: the
@@ -72,6 +103,7 @@ func (k *Kit) Offer(ctx context.Context, _ string, tools []agenttool.Tool) []age
 			name: HandoffSource,
 			live: func(context.Context) []agenttool.Tool { return extra },
 		}}, ts.current()...)
+		sources = slices.DeleteFunc(sources, func(s source) bool { return s.deferredMCP })
 		out, origins, conflicts := ts.resolveSources(ctx, sources)
 		if len(conflicts) > 0 && ts.onConflict != nil {
 			ts.report(conflicts)

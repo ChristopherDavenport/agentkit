@@ -179,6 +179,14 @@ last one's plus the new ones and the cached prefix holds, and the
 recorder writes it as `tools_added`. Each conversation loads its own,
 and a resumed one starts with what its record has in force.
 
+`WithDeferredMCP` goes a step further for a server that need not run
+until it is used: the kit is given its name, a description and a way to
+make its transport, lists it as one line, and starts it when the model
+loads it, or a tool under its prefix, with `tool_search`, or the product
+calls `Kit.StartMCP`. Its tools are always held back, so starting it
+keeps the cached prefix, and a resumed conversation that loaded one has
+it started by `New`.
+
 `WithToolFilter` is the other thing a union can do that its parts
 cannot: it sees each tool with the label of the source that produced
 it, which is how a product takes five tools from a server offering
