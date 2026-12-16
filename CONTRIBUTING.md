@@ -85,3 +85,19 @@ transport. Skills, AGENTS.md files and memory stores are built in
 - Run `make check` before pushing. CI runs the same steps on the
   minimum and current Go versions.
 - Note user-visible changes under *Unreleased* in `CHANGELOG.md`.
+
+## Releases
+
+`make release VERSION=v0.1.0` dates the changelog, runs `make check`,
+commits, tags and pushes.
+The same release can run on GitHub instead of here, from the Actions tab's
+*Cut release* or with
+
+```sh
+gh workflow run cut-release.yml -f version=v0.1.0 -f dry_run=true
+```
+
+`dry_run` does everything, `make check` included, but publish; leave it
+out to release. An optional `trailer` ends the release commit. The job
+runs `make release` on `main` and publishes the GitHub release itself,
+since a push made by a workflow does not start the release workflow.
