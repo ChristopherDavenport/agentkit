@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.31 - 2026-12-16
 
 - Added: `WithDeferredMCP(servers...)` and `DeferredMCP`, MCP servers the
   kit starts at their first use, under `WithToolSearch`. Until then a
