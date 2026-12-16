@@ -595,7 +595,9 @@ func (s *ToolSearch) search(ctx context.Context, args toolSearchArgs) (string, e
 	if len(found) > 0 {
 		lines := []string{strconv.Itoa(len(found)) + loadedHead}
 		for _, t := range found {
-			line := listLine(t.Name(), t.Description())
+			// On one line, so that no name adds a line loadedNames would
+			// read back as another load.
+			line := listLine(oneLine(t.Name()), t.Description())
 			if !slices.Contains(added, t.Name()) {
 				line += loadedAlready
 			}

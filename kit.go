@@ -695,7 +695,7 @@ func (k *Kit) assemble(ctx context.Context, s *settings) error {
 		// renders a WithPart part, from the tools it holds back then.
 		k.deferTool, k.earlyTools = s.toolSearch, s.tools
 		k.search = NewToolSearch(k.heldTools, k.GrantScope, ToolSearchSeed(k.toolsInForce), ToolSearchTrust(k.listingTrust), ToolSearchServers(k.toolSearchServers))
-		s.parts = append(s.parts, productPart{id: PartToolSearch, source: SourceToolSearch, render: k.search.Part})
+		s.parts = append(s.parts, productPart{id: PartToolSearch, source: SourceToolSearch, render: k.listing})
 	}
 	var partOm []Omission
 	for _, pp := range s.parts {
@@ -3573,11 +3573,17 @@ func (k *Kit) PartsFor(ctx context.Context, req openresponses.Request) ([]agents
 		// A child's, composed by ChildConfig: its config's text or its
 		// last request's.
 		var om []Omission
-		if parts, om = k.childFor(req.Instructions); parts == nil {
+		if parts, om = k.childFor(req.Instructions); parts != nil {
+			omissions = [][]Omission{om}
+			break
+		}
+		// TeamConfig's own instructions, settled at a team agent's run
+		// start as Config's are.
+		if parts = k.teamFor(req.Instructions); parts == nil {
 			k.mu.Unlock()
 			return nil, nil
 		}
-		omissions = [][]Omission{om}
+		omissions = [][]Omission{k.omitted, k.firstPartOmitted, k.firstMCPOmitted, k.firstOmitted}
 	}
 	out := make([]Part, len(parts))
 	copy(out, parts)
@@ -3984,8 +3990,11 @@ func (k *Kit) endChildren(ctx context.Context) int {
 }
 
 // ownInstructions reports whether text is the instructions of a config
-// the kit returned, before or after a ReloadSkills. The caller holds mu.
-func (k *Kit) ownInstructions(text string) bool { return k.firstFor(text) != nil }
+// the kit returned, [Kit.Config] or [Kit.TeamConfig], before or after a
+// ReloadSkills. The caller holds mu.
+func (k *Kit) ownInstructions(text string) bool {
+	return k.firstFor(text) != nil || k.teamFor(text) != nil
+}
 
 // firstFor returns the guarded parts of the config whose instructions
 // are text, the current one's or one before a ReloadSkills, or nil. The
@@ -3997,6 +4006,22 @@ func (k *Kit) firstFor(text string) []Part {
 	for _, f := range k.earlier {
 		if agentsession.JoinInstructions(f) == text {
 			return f
+		}
+	}
+	return nil
+}
+
+// teamFor is firstFor for [Kit.TeamConfig], whose parts under
+// [WithToolSearch] are Config's less [PartToolSearch]; nil without it. The
+// caller holds mu.
+func (k *Kit) teamFor(text string) []Part {
+	if k.search == nil {
+		return nil
+	}
+	for _, f := range append([][]Part{k.first}, k.earlier...) {
+		t := withGroup(f, PartToolSearch, nil, k.order)
+		if len(t) > 0 && agentsession.JoinInstructions(t) == text {
+			return t
 		}
 	}
 	return nil

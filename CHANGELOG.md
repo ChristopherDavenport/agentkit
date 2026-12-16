@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   argument, listing those not started after the tools. Without any, its
   text is as before; the change breaks only code that holds the function
   as a value of its old type.
+- Fixed: under `WithToolSearch`, `Kit.TeamConfig` no longer lists held
+  tools, or tells the model to load them, in its instructions or a
+  request's. A handoff team's agent is offered every held tool and no
+  `tool_search`.
+- Fixed: `tool_search` puts a loaded tool's name on one line, so a name
+  holding a line break cannot add a load `ToolSearchLoads` reads back.
 
 ## v0.0.30 - 2026-12-11
 

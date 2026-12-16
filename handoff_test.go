@@ -3,6 +3,7 @@ package agentkit_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -171,5 +172,55 @@ func TestHandoffTransferWinsANameClashWithAKitTool(t *testing.T) {
 	}
 	if len(conflicts) != 1 || conflicts[0].Name != handoff.ToolName("Billing") || conflicts[0].Kept != agentkit.HandoffSource || conflicts[0].Dropped == agentkit.HandoffSource {
 		t.Errorf("conflicts = %+v, want one keeping the transfer (%q) over the kit tool", conflicts, agentkit.HandoffSource)
+	}
+}
+
+// A handoff team's agent has no tool_search, so its instructions list no
+// held tool or server: not the configuration's, and not a request's.
+func TestATeamAgentIsToldOfNothingToLoad(t *testing.T) {
+	const heading = "## Tools loaded on request"
+	model := &scriptModel{}
+	kit := lazyKit(t, model, []*lazyServer{web()},
+		agentkit.WithName("Triage", "first line"),
+		agentkit.WithInstructions("be brief"),
+		agentkit.WithToolSearch(func(source string, _ []agenttool.Tool) bool { return source == "WithTools" }))
+	billing, err := agentkit.New(t.Context(), agentkit.WithName("Billing", "bills"), agentkit.WithModel(&scriptModel{}, "m"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer billing.Close()
+
+	if own := kit.Config().Instructions; !strings.Contains(own, heading) || !strings.Contains(own, "mcp__web") {
+		t.Fatalf("the kit's own instructions have no listing:\n%s", own)
+	}
+	cfg := kit.TeamConfig()
+	if strings.Contains(cfg.Instructions, heading) || !strings.Contains(cfg.Instructions, "be brief") {
+		t.Errorf("TeamConfig's instructions:\n%s", cfg.Instructions)
+	}
+	if parts, _ := kit.PartsFor(t.Context(), openresponses.Request{Instructions: cfg.Instructions}); len(parts) == 0 {
+		t.Error("PartsFor does not know TeamConfig's instructions")
+	}
+
+	team, err := handoff.New(
+		handoff.Agent{Config: cfg, Handoffs: []handoff.To{{Agent: "Billing"}}},
+		handoff.Agent{Config: billing.TeamConfig()},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	team.Offer = agentkit.TeamOffer(kit, billing)
+	a := agentturn.New(team.Config("Triage"))
+	if _, _, err := team.Run(t.Context(), a, openresponses.UserText("hi")); err != nil {
+		t.Fatal(err)
+	}
+	reqs := model.requests()
+	if len(reqs) == 0 {
+		t.Fatal("triage sent no request")
+	}
+	if sent := reqs[0].Instructions; strings.Contains(sent, heading) || strings.Contains(sent, "mcp__web") || !strings.Contains(sent, "be brief") {
+		t.Errorf("the request's instructions:\n%s", sent)
+	}
+	if got := requestToolNames(reqs[0]); !slices.Contains(got, "read") || slices.Contains(got, agentkit.ToolSearchTool) {
+		t.Errorf("tools = %v, want read and no tool_search", got)
 	}
 }
