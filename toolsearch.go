@@ -834,7 +834,9 @@ func (k *Kit) splitHeld(tools []agenttool.Tool, origins []ToolOrigin) (offered, 
 	}
 	decided := make(map[string]bool, len(bySource))
 	for src, ts := range bySource {
-		decided[src] = k.deferTool(src, ts)
+		// Asked of every source, and a deferred server's is held whatever
+		// the answer: see WithDeferredMCP.
+		decided[src] = k.deferTool(src, ts) || k.deferredByLabel(src)
 	}
 	for i, t := range tools {
 		if decided[origins[i].Source] {
@@ -852,7 +854,7 @@ func (k *Kit) splitHeld(tools []agenttool.Tool, origins []ToolOrigin) (offered, 
 // neither listed nor loaded. Before the tool set exists, for the
 // listing New renders, it is drawn from the product's tools and the
 // servers', the sources there are then, through the filter and the
-// wrapper; a held tool of a source built later, such as a provider's,
+// wrapper, a deferred server having none until it runs; a held tool of a source built later, such as a provider's,
 // joins it when New renders the listing again after the tool set
 // (settleHeld).
 func (k *Kit) heldTools(ctx context.Context) []agenttool.Tool {
@@ -899,6 +901,7 @@ func (k *Kit) heldOrigins(ctx context.Context) ([]agenttool.Tool, []string) {
 // each held server's [mcpclient.Remote.InstructionsReads], untrusted,
 // unless [WithTrustedMCPInstructions] names the server, and nothing for
 // a held tool of another source, the product's or a library's own text.
+// A deferred server listed as not started adds its [DeferredMCP.Reads].
 func (k *Kit) listingTrust(ctx context.Context) *agentsession.Trust {
 	_, sources := k.heldOrigins(ctx)
 	remotes := map[string]*mcpclient.Remote{}
@@ -906,16 +909,29 @@ func (k *Kit) listingTrust(ctx context.Context) *agentsession.Trust {
 		remotes[sv.label] = sv.remote
 	}
 	trust := &agentsession.Trust{}
+	add := func(labels []agenttool.Label) {
+		for _, l := range labels {
+			if !slices.Contains(trust.Reads, string(l)) {
+				trust.Reads = append(trust.Reads, string(l))
+			}
+		}
+	}
 	for _, src := range sources {
 		r, ok := remotes[src]
 		if !ok || k.mcpTrusted[src] {
 			continue
 		}
-		for _, l := range r.InstructionsReads() {
-			if !slices.Contains(trust.Reads, string(l)) {
-				trust.Reads = append(trust.Reads, string(l))
-			}
+		add(r.InstructionsReads())
+	}
+	for _, dv := range k.deferredMCP {
+		if k.closed.Load() || dv.remote.Load() != nil || k.mcpTrusted[dv.label] || !k.allowsServer(ctx, dv) {
+			continue
 		}
+		if dv.d.Reads == nil {
+			add([]agenttool.Label{agenttool.LabelUntrusted})
+			continue
+		}
+		add(dv.d.Reads)
 	}
 	return trust
 }

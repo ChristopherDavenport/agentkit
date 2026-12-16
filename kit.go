@@ -143,6 +143,9 @@ type Kit struct {
 	remoteLabels []string
 	added        []addedMCP
 	mcpNext      int
+	// deferredMCP is WithDeferredMCP's servers, in the order given, set
+	// by New and not changed after.
+	deferredMCP []*deferredServer
 	// closeCtx ends when Close begins, and cancelClose ends it. A dial
 	// AddMCP has in flight is bound to it, so Close does not wait for a
 	// sign-in nobody will finish.
@@ -501,6 +504,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		return nil, err
 	}
 	k.engine = engine
+	if k.deferredMCP, err = deferredServers(&s); err != nil {
+		return fail(err)
+	}
 
 	// The servers first: their instructions are parts of the
 	// instructions assemble composes.
@@ -688,7 +694,7 @@ func (k *Kit) assemble(ctx context.Context, s *settings) error {
 		// The listing is a part the kit renders for each request as it
 		// renders a WithPart part, from the tools it holds back then.
 		k.deferTool, k.earlyTools = s.toolSearch, s.tools
-		k.search = NewToolSearch(k.heldTools, k.GrantScope, ToolSearchSeed(k.toolsInForce), ToolSearchTrust(k.listingTrust))
+		k.search = NewToolSearch(k.heldTools, k.GrantScope, ToolSearchSeed(k.toolsInForce), ToolSearchTrust(k.listingTrust), ToolSearchServers(k.toolSearchServers))
 		s.parts = append(s.parts, productPart{id: PartToolSearch, source: SourceToolSearch, render: k.search.Part})
 	}
 	var partOm []Omission
@@ -841,6 +847,11 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 // connect dials one server. i is its position among every server the
 // kit has been given, from zero; its label numbers it from one.
 func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote, error) {
+	return k.connectAs(ctx, d, d.label(i))
+}
+
+// connectAs is connect for a server named name in an error.
+func (k *Kit) connectAs(ctx context.Context, d mcpDial, name string) (*mcpclient.Remote, error) {
 	t := d.transport
 	var tail *stderrTail
 	if t == nil {
@@ -871,7 +882,7 @@ func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote,
 	}
 	remote, err := mcpclient.Connect(ctx, t, opts...)
 	if err != nil {
-		err = fmt.Errorf("agentkit: connecting to MCP server %s: %w", d.label(i), err)
+		err = fmt.Errorf("agentkit: connecting to MCP server %s: %w", name, err)
 		if said := tail.String(); said != "" {
 			err = fmt.Errorf("%w; its stderr ended: %s", err, said)
 		}
@@ -1191,6 +1202,9 @@ func (k *Kit) buildTools(ctx context.Context, s *settings) error {
 	for i, remote := range k.remotes {
 		ts.sources = append(ts.sources, k.remoteSource(k.remoteLabels[i], remote))
 	}
+	for _, dv := range k.deferredMCP {
+		ts.sources = append(ts.sources, k.deferredSource(dv))
+	}
 	ts.addAt = len(ts.sources)
 	for i, fn := range s.toolProvide {
 		ts.sources = append(ts.sources, source{
@@ -1221,6 +1235,16 @@ func (k *Kit) buildTools(ctx context.Context, s *settings) error {
 			errs[i] = c
 		}
 		return errors.Join(errs...)
+	}
+	for _, dv := range k.deferredMCP {
+		if dv.prefix == ToolSearchTool {
+			return Conflict{Name: dv.prefix, Kept: "WithToolSearch", Dropped: dv.label}
+		}
+		for _, o := range origins {
+			if o.Name == dv.prefix {
+				return Conflict{Name: dv.prefix, Kept: o.Source, Dropped: dv.label}
+			}
+		}
 	}
 	k.origins = origins
 	k.remember(ctx, tools)
@@ -3413,17 +3437,22 @@ func (k *Kit) offeredServers(ctx context.Context, servers []mcpServer) map[strin
 	return out
 }
 
-// mcpServers is the servers the kit holds, New's and then the added
-// ones, and none once it has closed.
+// mcpServers is the servers the kit holds, New's, the deferred ones that
+// run and then the added ones, and none once it has closed.
 func (k *Kit) mcpServers() []mcpServer {
 	if k.closed.Load() {
 		return nil
 	}
 	k.mcpMu.Lock()
 	defer k.mcpMu.Unlock()
-	out := make([]mcpServer, 0, len(k.remotes)+len(k.added))
+	out := make([]mcpServer, 0, len(k.remotes)+len(k.deferredMCP)+len(k.added))
 	for i, r := range k.remotes {
 		out = append(out, mcpServer{label: k.remoteLabels[i], remote: r})
+	}
+	for _, dv := range k.deferredMCP {
+		if r := dv.remote.Load(); r != nil {
+			out = append(out, mcpServer{label: dv.label, remote: r})
+		}
 	}
 	for _, a := range k.added {
 		out = append(out, mcpServer(a))
@@ -3717,7 +3746,7 @@ func (k *Kit) markHeld(out []ToolOrigin) []ToolOrigin {
 	}
 	decided := map[string]bool{}
 	for src, tools := range bySource {
-		decided[src] = k.deferTool(src, tools)
+		decided[src] = k.deferTool(src, tools) || k.deferredByLabel(src)
 	}
 	held := false
 	for i, o := range out {
@@ -3725,7 +3754,7 @@ func (k *Kit) markHeld(out []ToolOrigin) []ToolOrigin {
 			out[i].Deferred, held = true, true
 		}
 	}
-	if held {
+	if held || len(k.toolSearchServers(context.Background())) > 0 {
 		out = append(out, ToolOrigin{Name: ToolSearchTool, Source: "WithToolSearch"})
 	}
 	return out
@@ -4246,7 +4275,9 @@ func (k *Kit) MemoryManifest() agentmemory.Manifest {
 // returns within a few seconds and not when the calls finish. The
 // errors are joined in reverse order of connection. A dial
 // [Kit.AddMCP] has in flight is cancelled, and that AddMCP returns an
-// error. The stores a caller passed in — the memory store, the session
+// error. A deferred server's start in flight is ended, and Close waits a
+// few seconds at most for it to give its server up; the servers that
+// started are closed with the rest. The stores a caller passed in — the memory store, the session
 // store — stay the caller's to sync, release and close, since the kit
 // did not open them.
 //
@@ -4262,6 +4293,13 @@ func (k *Kit) Close() error {
 	k.mcpMu.Lock()
 	added, remotes := k.added, k.remotes
 	k.added, k.remotes, k.remoteLabels = nil, nil, nil
+	// The deferred servers' are closed as New's are, ahead of them in the
+	// list and so after them in the errors.
+	for _, dv := range k.deferredMCP {
+		if r := dv.remote.Swap(nil); r != nil {
+			remotes = append(remotes, r)
+		}
+	}
 	k.mcpMu.Unlock()
 
 	// All at once, off the lock, so closing costs one server's few
@@ -4283,5 +4321,6 @@ func (k *Kit) Close() error {
 		closeAt(len(added)+len(remotes)-1-i, r)
 	}
 	wg.Wait()
+	k.awaitStarts()
 	return errors.Join(errs...)
 }

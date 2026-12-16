@@ -109,6 +109,8 @@ type settings struct {
 	deferTools []deferred
 	mcp        []mcpDial
 	mcpStderr  io.Writer
+	// deferredMCP is WithDeferredMCP's servers.
+	deferredMCP []DeferredMCP
 	// mcpResources is WithMCPResourceTools.
 	mcpResources bool
 	// mcpTrusted is WithTrustedMCPInstructions' labels, and

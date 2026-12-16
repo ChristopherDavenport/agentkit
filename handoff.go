@@ -72,6 +72,7 @@ func (k *Kit) Offer(ctx context.Context, _ string, tools []agenttool.Tool) []age
 			name: HandoffSource,
 			live: func(context.Context) []agenttool.Tool { return extra },
 		}}, ts.current()...)
+		sources = slices.DeleteFunc(sources, func(s source) bool { return s.deferredMCP })
 		out, origins, conflicts := ts.resolveSources(ctx, sources)
 		if len(conflicts) > 0 && ts.onConflict != nil {
 			ts.report(conflicts)
