@@ -998,6 +998,12 @@ func (k *Kit) withoutUnloaded(ctx context.Context, tools []agenttool.Tool, origi
 // bounds the block, or drops it, as the first request does, with its
 // manifest, omissions and drop. Each group is guarded as New guarded
 // the first render.
+//
+// Ahead of them it starts the deferred servers a resumed conversation has
+// a loaded tool of, waiting until ctx ends, so that the listing, the
+// instructions and [Kit.LookupTool] are the first request's. One that
+// does not start does not fail New: the request goes out without its
+// tools.
 func (k *Kit) settleHeld(ctx context.Context, s *settings) error {
 	if k.search == nil {
 		return nil
@@ -1015,6 +1021,12 @@ func (k *Kit) settleHeld(ctx context.Context, s *settings) error {
 		}
 		sent = withGroup(sent, id, g, k.order)
 		return nil
+	}
+	if len(k.deferredMCP) > 0 {
+		k.search.StartLoaded(ctx)
+		// The union again, with the tools of the servers that started.
+		tools, _, _ := k.tools.resolve(ctx)
+		k.remember(ctx, tools)
 	}
 	g, _, err := renderPart(ctx, productPart{id: PartToolSearch, source: SourceToolSearch, render: k.search.Part})
 	if err != nil {

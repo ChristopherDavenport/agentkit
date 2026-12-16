@@ -4250,6 +4250,11 @@ func (k *Kit) SessionID() string {
 // unsubscribe. It returns a no-op when there is no session, so a caller
 // need not branch on one, and under [WithRecorder], whose recorder its
 // owner attaches: a second subscription would write every event twice.
+//
+// An agent continuing a conversation New did not open, on a kit with
+// [WithDeferredMCP], calls Kit.ToolSearch().StartLoaded with that
+// conversation's context before its run, so the servers its loaded tools
+// are on are running.
 func (k *Kit) Attach(a *agentturn.Agent) func() {
 	if k.rec == nil || !k.ownRec {
 		return func() {}
