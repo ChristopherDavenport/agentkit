@@ -449,11 +449,13 @@ held := func(ctx context.Context) []agenttool.Tool {
 	return engine.ToolProvider(func(context.Context) []agenttool.Tool { return out })(
 		agentpolicy.ContextWithGrantScope(ctx, scopeOf(ctx)))
 }
-search = agentkit.NewToolSearch(held, scopeOf, agentkit.ToolSearchTrust(func(ctx context.Context) *agentsession.Trust {
-	// What the held tools' servers' instructions read, less those you
-	// trust (WithTrustedMCPInstructions); untrusted when left out.
+// trust is what the held tools' servers' instructions read, less those
+// you trust (WithTrustedMCPInstructions); untrusted when left out.
+trust := func(ctx context.Context) *agentsession.Trust {
 	return &agentsession.Trust{Reads: heldServersReads(ctx)}
-}), agentkit.ToolSearchSeed(func(ctx context.Context) []string {
+}
+// seed is what a conversation the search has not seen starts with loaded.
+seed := func(ctx context.Context) []string {
 	r := recorderFor(ctx)
 	if r == nil {
 		return nil
@@ -467,7 +469,9 @@ search = agentkit.NewToolSearch(held, scopeOf, agentkit.ToolSearchTrust(func(ctx
 	// and those whose tool_search output is recorded with no request
 	// after it.
 	return append(agentkit.ToolsInForce(path), agentkit.ToolSearchLoads(path)...)
-}))
+}
+search = agentkit.NewToolSearch(held, scopeOf,
+	agentkit.ToolSearchTrust(trust), agentkit.ToolSearchSeed(seed))
 inner := func(ctx context.Context) []agenttool.Tool {
 	var offered, heldNow []agenttool.Tool
 	for _, t := range unionNow(ctx) {
@@ -510,7 +514,7 @@ calls its `Start` when a call loads its name, or a tool under it; a
 keyword search starts nothing. No server not started is ever a tool:
 
 ```go
-var lazy []*lazyServer // the product's: a prefix, a description, one start
+var lazy []*lazyServer // the product's: a label, a prefix, a description, one start
 
 // named is a tool by its name alone, for asking the policy about a name.
 named := func(name string) agenttool.Tool {
@@ -521,11 +525,14 @@ servers := func(ctx context.Context) []agentkit.ToolSearchServer {
 	for _, sv := range lazy {
 		// The policy's offer filter on the server's prefix, and on the
 		// name a deny of all its tools is written as; both must pass.
-		names := []agenttool.Tool{named(sv.prefix), named(sv.prefix + "__*")}
-		offered := engine.ToolProvider(func(context.Context) []agenttool.Tool { return names })(
-			agentpolicy.ContextWithGrantScope(ctx, scopeOf(ctx)))
-		if len(offered) != len(names) {
-			continue
+		// With no policy there is no engine, and every server is listed.
+		if engine != nil {
+			names := []agenttool.Tool{named(sv.prefix), named(sv.prefix + "__*")}
+			offered := engine.ToolProvider(func(context.Context) []agenttool.Tool { return names })(
+				agentpolicy.ContextWithGrantScope(ctx, scopeOf(ctx)))
+			if len(offered) != len(names) {
+				continue
+			}
 		}
 		out = append(out, agentkit.ToolSearchServer{
 			Name:        sv.prefix, // mcpclient.WithPrefix(sv.prefix), when dialed
@@ -535,10 +542,18 @@ servers := func(ctx context.Context) []agentkit.ToolSearchServer {
 				// One start in flight, on a context of the product's: ctx
 				// ends the wait and not the start.
 				remote, err := sv.start(ctx)
-				if err != nil || isBig(remote.Tools()) {
-					return nil, err // a big server's tools are listed
+				if err != nil {
+					return nil, err
 				}
-				return toolNames(remote.Tools()), nil // a small one's loaded
+				// The names the union has: the server's tools through the
+				// product's filter and wrapper, under its label, as in
+				// unionNow, since a filter may drop one and a wrapper
+				// rename one.
+				own := inUnion(sv.label, remote.Tools()) // WithToolFilter, then WithToolWrap
+				if len(own) == 0 || isBig(own) {
+					return nil, nil // a big server's tools are listed
+				}
+				return toolNames(own), nil // a small one's loaded
 			},
 		})
 	}
@@ -547,15 +562,20 @@ servers := func(ctx context.Context) []agentkit.ToolSearchServer {
 search = agentkit.NewToolSearch(held, scopeOf,
 	agentkit.ToolSearchSeed(seed), agentkit.ToolSearchTrust(trust), // as above
 	agentkit.ToolSearchServers(servers))
-// Before a resumed conversation's first run, outside any hook, since a
-// recorder calls the ToolProvider while it holds its lock:
+// Before a resumed conversation's instructions are rendered, so that the
+// listing and the servers' instructions have the started servers in them,
+// and before its first run asks the provider for tools. Outside any hook,
+// since a recorder calls the ToolProvider while it holds its lock:
 search.StartLoaded(ctx)
 ```
 
 In `unionNow`, a started server's tools sit at its place among the
 sources, whatever order the servers started in, and `isHeld` is true for
-all of them, so no tool joins ahead of `tool_search`. The trust the
-listing reads takes each server not started's description as well. The
+all of them, so no tool joins ahead of `tool_search`. A started
+server's instructions join the MCP servers' part at the same place among
+them, under the rule above: while the conversation is offered one of its
+tools. The trust the listing reads takes each server not started's
+description as well. The
 dial, its timeout, the check for a clash of names as `AddMCP` makes it,
 and closing a server are the product's, as for any server it dials.
 
@@ -829,7 +849,11 @@ Two things the kit adds that the `append` above does not:
 
 An agent of an agentturn `handoff.Team` is offered its transfers beside
 its own tools, and the team's `Offer` sees the whole list on every
-request. `Kit.TeamConfig()` is `Config()` with `ToolProvider` nil, and
+request. `Kit.TeamConfig()` is `Config()` with `ToolProvider` nil and,
+under `WithToolSearch`, no `tool_search` part in its `Instructions` or in
+what its `BeforeModelCall` renders: the offer gives the agent every held
+tool and no `tool_search`, so by hand `search.Part` is left out of a team
+agent's instructions. And
 `agentkit.TeamOffer(kits...)` is the `Offer` that sends each agent's
 list through `Kit.Offer` of the kit carrying its name: the block above
 with the list as one more source labelled `"handoff"`
