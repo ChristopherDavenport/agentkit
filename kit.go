@@ -1096,15 +1096,15 @@ func (k *Kit) build(ctx context.Context, s *settings) error {
 		k.cfg.ToolRecorder = k.rec.RecordFunc()
 	}
 
-	// PresentRequest: with a session, the recorder's hook hands back the
-	// presentations recorded for the path, whether or not tasks or events
-	// are on, since a caller's items can be presented too. The product's
-	// hooks run after it, on the request it has put them on.
-	var present []func(context.Context, *openresponses.Request)
-	if k.rec != nil {
-		present = append(present, k.rec.PresentRequest)
-	}
-	k.cfg.PresentRequest = agentturn.ChainPresentRequest(append(present, s.presentRequest...)...)
+	// PresentRequest: the hook of the recorder of the conversation the
+	// request is for, [Kit.recorderFor]: the one on the context, else the
+	// kit's own, and nothing when there is neither. It is set always, so
+	// a kit with no recorder of its own that serves conversations through
+	// ContextWithRecorder hands their presentations back too, whether or
+	// not tasks or events are on, since a caller's items can be presented
+	// too. The product's hooks run after it, on the request it has put
+	// them on.
+	k.cfg.PresentRequest = agentturn.ChainPresentRequest(append([]func(context.Context, *openresponses.Request){k.presentRecorded}, s.presentRequest...)...)
 
 	// Tasks (agenttool RFC 0002, experimental): the agent takes them,
 	// and with a session a late result queued without a run is written
@@ -2861,12 +2861,12 @@ func (k *Kit) conversationOf(rec *session.Recorder, sid string) string {
 	return noConversation
 }
 
-// presentRecorded is the PresentRequest [WithChildAgent] gives a child
-// under a kit with a recorder: the [session.Recorder.PresentRequest] of
-// the recorder the run on ctx records into, [Kit.recorderFor]'s, which
-// takes the writer from the run on ctx, so it is the child's session's
-// presentations that are handed back. A run no recorder writes, one the
-// kit does not drive, hands back none.
+// presentRecorded is the kit's PresentRequest, and the one
+// [WithChildAgent] gives a child: the [session.Recorder.PresentRequest]
+// of the recorder the run on ctx records into, [Kit.recorderFor]'s,
+// which takes the writer from the run on ctx, so it is the
+// conversation's, or a child's own session's, presentations that are
+// handed back. A run no recorder writes hands back none.
 func (k *Kit) presentRecorded(ctx context.Context, req *openresponses.Request) {
 	if rec := k.recorderFor(ctx); rec != nil {
 		rec.PresentRequest(ctx, req)

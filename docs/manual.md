@@ -47,7 +47,7 @@ and no fold is recorded.
 | `Tasks`, `KeepTasksOnAbort`, `FrameLateResult` | `WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame` | assign them; the kit copies them through (experimental, agenttool RFC 0002) |
 | `RedeliverLate` | `WithTasks` with a session | `rec.Redeliver`, so a late result queued without a run is recorded first; without a session the kit leaves it nil, and the agent queues it with `Agent.Redeliver` |
 | `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
-| `PresentRequest` | `WithSession`, `WithResumedSession`, `WithRecorder`, `WithPresentRequest` | `agentturn.ChainPresentRequest(rec.PresentRequest, yours...)`: the recorder's hook first, so it puts the presentations recorded on the path back on the request, and then the product's, which sees the request with them; set whenever there is a recorder, whether or not tasks or events are on, since a caller's items can be presented too; without a recorder only the product's hooks, or nil |
+| `PresentRequest` | `WithPresentRequest` (and `WithSession`, `WithResumedSession`, `WithRecorder`, `ContextWithRecorder` for the recorder) | `agentturn.ChainPresentRequest(func(ctx, req) { if rec := recorderFor(ctx); rec != nil { rec.PresentRequest(ctx, req) } }, yours...)`, where `recorderFor` is `agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`: the hook of the recorder of the conversation the request is for goes first, so it puts that conversation's recorded presentations back on the request, and then the product's, which sees the request with them; set always, whether or not tasks or events are on and whether or not the kit has a recorder of its own, since a kit serving conversations through `ContextWithRecorder` has none; with no recorder on the context or the kit it does nothing |
 | `OnWatchError` | — | the kit never sets it: watched sources are the product's, started with `agent.Watch`, so the product assigns it (experimental, agenttool RFC 0002) |
 | `EventDataBytes` | — | the kit never sets it: the loop's default (`agentturn.EventDataBytesDefault`) bounds an event's data, and a product that wants another bound assigns it (experimental, agenttool RFC 0002) |
 | `ToolRecorder` | `WithSession`, `WithResumedSession`, `WithRecorder` | `rec.RecordFunc()`; without a session the kit leaves it nil, and the loop honours a recorder the product installs with `agenttool.ContextWithRecorder` on the prompt's context |
@@ -752,7 +752,7 @@ or `WithRecorder`, since under a kit with none a call run again with
 no recorder on its context would start the child afresh and repeat its
 work; it adds nothing else, so a
 product that builds its own child hands it to `WithTools` and the
-result is the same tool, except that under a kit with a recorder the
+result is the same tool, except that the
 child's `PresentRequest` is `agentturn.ChainPresentRequest(present, childCfg.PresentRequest)`
 with `present` calling `rec.PresentRequest(ctx, req)` for `rec` the run's
 recorder (`agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`),

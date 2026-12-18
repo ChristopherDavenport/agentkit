@@ -5,16 +5,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
-- Added: the kit hands recorded presentations back. With a recorder,
-  `Config.PresentRequest` is the recorder's `PresentRequest`, whether or
-  not tasks or events are on, so a late output or an event item the
-  model was sent a frame for in the item's place is sent the same way on
-  every later request. `WithPresentRequest(fn)` adds a host's hook,
-  joined after the recorder's with `agentturn.ChainPresentRequest`, so
-  it sees the request with the presentations on it.
-- Changed: a child `WithChildAgent` runs under a recorder takes the
-  hook of the recorder of its run, which finds the child's own session's
-  presentations; `ChildConfig` leaves `PresentRequest` as given.
+- Added: the kit hands recorded presentations back. `Config.PresentRequest`
+  is always set, to the hook of the recorder of the conversation the
+  request is for, the one on the run's context (`ContextWithRecorder`),
+  else the kit's own, and nothing with neither, so a late output or an
+  event item the model was sent a frame for in the item's place is sent
+  the same way on every later request, whether or not tasks or events
+  are on, and a kit with no recorder of its own serving conversations
+  through `ContextWithRecorder` hands each its own presentations.
+  `WithPresentRequest(fn)` adds a host's hook, joined after it with
+  `agentturn.ChainPresentRequest`, so it sees the request with the
+  presentations on it.
+- Changed: a child `WithChildAgent` builds takes the same hook, which
+  finds the child's own session's presentations; `ChildConfig` leaves `PresentRequest` as given.
   `ForkConfig` keeps `FrameLateResult`, `FrameEvent` and `PresentRequest`
   (it cleared the two frames): a fork's input holds its parent's late
   outputs and event items, and a fork that framed them with the default
