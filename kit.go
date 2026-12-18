@@ -1096,6 +1096,16 @@ func (k *Kit) build(ctx context.Context, s *settings) error {
 		k.cfg.ToolRecorder = k.rec.RecordFunc()
 	}
 
+	// PresentRequest: with a session, the recorder's hook hands back the
+	// presentations recorded for the path, whether or not tasks or events
+	// are on, since a caller's items can be presented too. The product's
+	// hooks run after it, on the request it has put them on.
+	var present []func(context.Context, *openresponses.Request)
+	if k.rec != nil {
+		present = append(present, k.rec.PresentRequest)
+	}
+	k.cfg.PresentRequest = agentturn.ChainPresentRequest(append(present, s.presentRequest...)...)
+
 	// Tasks (agenttool RFC 0002, experimental): the agent takes them,
 	// and with a session a late result queued without a run is written
 	// to the record first, by the recorder's Redeliver.
@@ -1841,6 +1851,14 @@ func (k *Kit) buildHooks(s *settings) {
 		opts := []compact.Option{compact.WithModelOfRequest(), compact.WithOnFold(k.onFold(s))}
 		if s.compactModel != nil {
 			opts[0] = compact.WithModel(s.modelName)
+		}
+		// The host's event frame, so a fold the loop does not call, a
+		// product's own call of the transform, frames the events it
+		// sends as the requests do; in the loop's call the loop's frame
+		// is the one used. Before the product's options, so its own
+		// compact.WithEventFrame wins.
+		if s.frameEvent != nil {
+			opts = append(opts, compact.WithEventFrame(s.frameEvent))
 		}
 		// A resumed session's last failed fold, after the product's
 		// options, so a restart does not ask again for the summary that
@@ -2841,6 +2859,18 @@ func (k *Kit) conversationOf(rec *session.Recorder, sid string) string {
 		return k.rec.SessionID()
 	}
 	return noConversation
+}
+
+// presentRecorded is the PresentRequest [WithChildAgent] gives a child
+// under a kit with a recorder: the [session.Recorder.PresentRequest] of
+// the recorder the run on ctx records into, [Kit.recorderFor]'s, which
+// takes the writer from the run on ctx, so it is the child's session's
+// presentations that are handed back. A run no recorder writes, one the
+// kit does not drive, hands back none.
+func (k *Kit) presentRecorded(ctx context.Context, req *openresponses.Request) {
+	if rec := k.recorderFor(ctx); rec != nil {
+		rec.PresentRequest(ctx, req)
+	}
 }
 
 // recorderFor is the recorder a run on ctx records into: the one on the

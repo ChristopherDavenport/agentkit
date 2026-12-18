@@ -5,6 +5,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added: the kit hands recorded presentations back. With a recorder,
+  `Config.PresentRequest` is the recorder's `PresentRequest`, whether or
+  not tasks or events are on, so a late output or an event item the
+  model was sent a frame for in the item's place is sent the same way on
+  every later request. `WithPresentRequest(fn)` adds a host's hook,
+  joined after the recorder's with `agentturn.ChainPresentRequest`, so
+  it sees the request with the presentations on it.
+- Changed: a child `WithChildAgent` runs under a recorder takes the
+  hook of the recorder of its run, which finds the child's own session's
+  presentations; `ChildConfig` leaves `PresentRequest` as given.
+  `ForkConfig` keeps `FrameLateResult`, `FrameEvent` and `PresentRequest`
+  (it cleared the two frames): a fork's input holds its parent's late
+  outputs and event items, and a fork that framed them with the default
+  would send other text than its parent for the same item. The frames
+  only frame; the fork's `Tasks`, `Events` and `Consent` stay off.
+- Added: under `WithEventFrame`, compaction frames the events a fold
+  sends with the host's frame (`compact.WithEventFrame`), before the
+  options a product passes, so its own wins. In the loop's own call of
+  the transform the loop's frame is used, as before; the option is for a
+  transform a host calls itself.
+- Changed: a late result and an event no longer end a skill grant scope
+  under `WithSkillGrantScope`. They were delivered as user messages,
+  which `revokeOnUserMessage` counted as the user's next message, so a
+  grant ended at the first one that arrived; they are now a late
+  `function_call_output` and `agenttool:event` items, which are no user
+  message, and only a person's message ends a scope. The model is still
+  sent a user-role frame of each, an offer made when the request is
+  built that the scope does not read.
+- `WithFilter`'s doc: a filter of the host's own must keep the
+  `agenttool:event` and `agenttool:event_gap` items.
+- Docs: `WithProviderSlugs` in the README and the manual is now
+  `WithIssuer` and `WithAcceptedIssuers`.
 - Dependencies: agentturn and `agentturn/session` v0.0.56, up from
   v0.0.52: a task's late result is delivered and recorded as the call's
   late `function_call_output` (not a user message), events as

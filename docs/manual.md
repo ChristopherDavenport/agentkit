@@ -43,11 +43,11 @@ and no fold is recorded.
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
-| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithBudget(n), theirs...).Transform)` (`compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; a conversation given a budget of its own (`Kit.SetCompactionBudgetFor`) folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)` — see below |
+| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; a conversation given a budget of its own (`Kit.SetCompactionBudgetFor`) folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)` — see below |
 | `Tasks`, `KeepTasksOnAbort`, `FrameLateResult` | `WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame` | assign them; the kit copies them through (experimental, agenttool RFC 0002) |
 | `RedeliverLate` | `WithTasks` with a session | `rec.Redeliver`, so a late result queued without a run is recorded first; without a session the kit leaves it nil, and the agent queues it with `Agent.Redeliver` |
 | `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
-| `PresentRequest` | — | the kit does not set it yet; a product that records assigns `rec.PresentRequest` |
+| `PresentRequest` | `WithSession`, `WithResumedSession`, `WithRecorder`, `WithPresentRequest` | `agentturn.ChainPresentRequest(rec.PresentRequest, yours...)`: the recorder's hook first, so it puts the presentations recorded on the path back on the request, and then the product's, which sees the request with them; set whenever there is a recorder, whether or not tasks or events are on, since a caller's items can be presented too; without a recorder only the product's hooks, or nil |
 | `OnWatchError` | — | the kit never sets it: watched sources are the product's, started with `agent.Watch`, so the product assigns it (experimental, agenttool RFC 0002) |
 | `EventDataBytes` | — | the kit never sets it: the loop's default (`agentturn.EventDataBytesDefault`) bounds an event's data, and a product that wants another bound assigns it (experimental, agenttool RFC 0002) |
 | `ToolRecorder` | `WithSession`, `WithResumedSession`, `WithRecorder` | `rec.RecordFunc()`; without a session the kit leaves it nil, and the loop honours a recorder the product installs with `agenttool.ContextWithRecorder` on the prompt's context |
@@ -752,7 +752,15 @@ or `WithRecorder`, since under a kit with none a call run again with
 no recorder on its context would start the child afresh and repeat its
 work; it adds nothing else, so a
 product that builds its own child hands it to `WithTools` and the
-result is the same tool. `WithChildAgent(childCfg, agentkit.ChildParts(ids...))`
+result is the same tool, except that under a kit with a recorder the
+child's `PresentRequest` is `agentturn.ChainPresentRequest(present, childCfg.PresentRequest)`
+with `present` calling `rec.PresentRequest(ctx, req)` for `rec` the run's
+recorder (`agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`),
+which takes the writer from the run on the context, so the child's
+requests are handed back the child's own session's presentations, and a
+run no recorder writes is handed none. `kit.ChildConfig` leaves
+`PresentRequest` as given: a product building its own child sets it so.
+`WithChildAgent(childCfg, agentkit.ChildParts(ids...))`
 is the same line with `childCfg` replaced by
 `kit.ChildConfig(childCfg, ids...)`, which a product building its own
 child calls from `WithDeferredTools`, the kit being what holds the
@@ -764,9 +772,13 @@ configuration decided at each call: `childagent.WithCallConfig` returns
 tool, `childagent.WithFork` is the run's recorder's `ForkCall`, and the
 observer, run context and record are bound as for `WithChildAgent`.
 `ForkConfig` is a plain function over a configuration, which clears
-`Tasks`, `KeepTasksOnAbort`, `FrameLateResult`, `RedeliverLate`,
-`Events`, `Consent`, `FrameEvent` and `ToolElicitor` and leaves every
-other field as it is:
+`Tasks`, `KeepTasksOnAbort`, `RedeliverLate`, `Events`, `Consent` and
+`ToolElicitor` and leaves every other field as it is. `FrameLateResult`,
+`FrameEvent` and `PresentRequest` stay: the fork's input opens with its
+parent's path, which can hold late outputs and event items, and the
+frames only frame them, starting no task or event, so the fork offers a
+custom frame's bytes as its parent did, and the recorder's hook hands
+back the presentations recorded on the fork's path:
 
 ```go
 agentkit.WithDeferredTools(func(kit *agentkit.Kit) ([]agenttool.Tool, error) {
@@ -1373,6 +1385,12 @@ fold := func(ctx context.Context, f compact.Fold) error {
 opts := []compact.Option{compact.WithModelOfRequest(), compact.WithOnFold(fold)}
 if summariser != model { // WithCompactionModel
 	opts[0] = compact.WithModel(name)
+}
+if frame != nil { // WithEventFrame
+	opts = append(opts, compact.WithEventFrame(frame))
+}
+if frame != nil { // WithEventFrame
+	opts = append(opts, compact.WithEventFrame(frame))
 }
 opts = append(opts, compact.WithBudget(n))
 opts = append(opts, yours...)
