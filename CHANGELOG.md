@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.32 - 2026-12-17
 
 - Added: the kit hands recorded presentations back. `Config.PresentRequest`
   is always set, to the hook of the recorder of the conversation the
