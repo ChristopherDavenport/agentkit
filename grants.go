@@ -18,7 +18,6 @@ import (
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/session"
-	"github.com/ChristopherDavenport/openresponses"
 )
 
 // SkillGrant is what happened when a skill the model read asked for
@@ -513,7 +512,7 @@ func (g *skillGrants) blockEnded(ctx context.Context, info agentturn.ToolCallInf
 	if len(skills) > 1 {
 		reason = "the tools skills " + strings.Join(skills, " and ") + " granted"
 	}
-	reason += " ended with the user's last message; read the skill again with the " + agentskill.ToolName + " tool, then make this call again"
+	reason += " ended with new input (the user's message, a background result or an event); read the skill again with the " + agentskill.ToolName + " tool, then make this call again"
 	return &agentturn.ToolDecision{Action: agentturn.Block, By: agentpolicy.ByPolicy, Reason: reason}, nil
 }
 
@@ -704,8 +703,7 @@ func (g *skillGrants) regrant(ctx context.Context, sess *agentsession.Session, s
 	if scoped {
 		for i := len(path) - 1; i >= 0; i-- {
 			if e, ok := path[i].(*agentsession.ItemEntry); ok {
-				item, _ := agentturn.Unhide(e.Item)
-				if m, ok := item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+				if endsScope(e.Item) {
 					from = i + 1
 					break
 				}

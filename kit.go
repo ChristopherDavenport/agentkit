@@ -3256,27 +3256,72 @@ func (m userMark) stale(now userMark) bool {
 	return now.n > m.n || now.digest != m.digest
 }
 
+// endsScope reports whether item is input that ends a skill grant scope:
+// a user-role message, or what a harness delivers in no person's name, a
+// task's late output (a function_call_output marked late), an event item
+// or an event gap item. The last three reached the loop as user messages
+// before agentturn v0.0.56 and ended a scope then; they are separate
+// items now, and still end it, so an approval given until the next
+// message does not outlive a run that background work or an untrusted
+// event started with no person present. An interim output, the call's
+// own answer, and an ordinary call output do not. Records that hold the
+// late result as a user message end it as a message does. Hidden items
+// count as what they hide. The live count, the tail test and the replay
+// all ask this, so they agree.
+func endsScope(item openresponses.Item) bool {
+	item, _ = agentturn.Unhide(item)
+	switch it := item.(type) {
+	case *openresponses.Message:
+		return it.Role == openresponses.RoleUser
+	case *openresponses.FunctionCallOutput:
+		_, late := openresponses.ItemLate(it)
+		return late
+	}
+	if _, ok := agenttool.EventOf(item); ok {
+		return true
+	}
+	_, ok := agenttool.EventGapOf(item)
+	return ok
+}
+
+// scopeDigest is the digest userMark keeps of the last scope-ending
+// item: its role and content for a message, the item's JSON for the
+// rest.
+func scopeDigest(item openresponses.Item) string {
+	item, _ = agentturn.Unhide(item)
+	var prefix string
+	var content []byte
+	var err error
+	if m, ok := item.(*openresponses.Message); ok {
+		prefix = string(m.Role) + "\x00"
+		if content, err = json.Marshal(m.Content); err != nil {
+			content = []byte(m.Text())
+		}
+	} else {
+		prefix = "item\x00"
+		if content, err = json.Marshal(item); err != nil {
+			content = []byte(item.ItemType())
+		}
+	}
+	sum := sha256.Sum256(append([]byte(prefix), content...))
+	return hex.EncodeToString(sum[:])
+}
+
 // userMarkOf is the mark of items, hidden or not, and false when they
-// hold no user message.
+// hold no input that ends a scope ([endsScope]).
 func userMarkOf(items openresponses.Items) (userMark, bool) {
 	var mark userMark
-	var last *openresponses.Message
+	var last openresponses.Item
 	for _, item := range items {
-		item, _ := agentturn.Unhide(item)
-		if m, ok := item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+		if endsScope(item) {
 			mark.n++
-			last = m
+			last = item
 		}
 	}
 	if last == nil {
 		return userMark{}, false
 	}
-	content, err := json.Marshal(last.Content)
-	if err != nil {
-		content = []byte(last.Text())
-	}
-	sum := sha256.Sum256(append([]byte(string(last.Role)+"\x00"), content...))
-	mark.digest = hex.EncodeToString(sum[:])
+	mark.digest = scopeDigest(last)
 	return mark, true
 }
 
@@ -3340,7 +3385,7 @@ func (k *Kit) markFor(ctx context.Context) (userMark, bool) {
 // user message ends skill grants in force.
 func grantsEndedNote(ended []liveGrant) string {
 	var b strings.Builder
-	b.WriteString("The tools these skills granted ended with the user's new message: ")
+	b.WriteString("The tools these skills granted ended with new input (the user's message, a background result or an event): ")
 	for i, lg := range ended {
 		if i > 0 {
 			b.WriteString("; ")
@@ -3359,9 +3404,12 @@ func grantsEndedNote(ended []liveGrant) string {
 }
 
 // newUserMessage reports whether the tail of tr, the items after the
-// last one the model or a tool produced, holds a message from the user,
-// hidden or not. What the model or a tool produces ends the tail: an
-// assistant message, a function call, a reasoning item, a call's
+// last one the model or a tool produced, holds input that ends a scope,
+// [endsScope]: a message from the user, a late output, an event or an
+// event gap, hidden or not. A late output is itself the new input, so it
+// counts at the tail though it is a call's output; an interim output and
+// an ordinary one, like what the model or a tool produces, end the tail:
+// an assistant message, a function call, a reasoning item, a call's
 // output. Everything else is passed over, since a product may send it
 // beside the user's message or deliver it after a steer: a developer or
 // system message, an item reference, a compaction, an item type this
@@ -3372,13 +3420,13 @@ func grantsEndedNote(ended []liveGrant) string {
 // bound to catches it, since the steer is one more user message.
 func newUserMessage(tr agentturn.Transcript) bool {
 	for i := len(tr) - 1; i >= 0; i-- {
+		if endsScope(tr[i]) {
+			return true
+		}
 		item, _ := agentturn.Unhide(tr[i])
 		switch it := item.(type) {
 		case *openresponses.Message:
-			switch it.Role {
-			case openresponses.RoleUser:
-				return true
-			case openresponses.RoleAssistant:
+			if it.Role == openresponses.RoleAssistant {
 				return false
 			}
 		case *openresponses.FunctionCall, *openresponses.FunctionCallOutput, *openresponses.ReasoningItem:

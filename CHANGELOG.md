@@ -28,14 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   options a product passes, so its own wins. In the loop's own call of
   the transform the loop's frame is used, as before; the option is for a
   transform a host calls itself.
-- Changed: a late result and an event no longer end a skill grant scope
-  under `WithSkillGrantScope`. They were delivered as user messages,
-  which `revokeOnUserMessage` counted as the user's next message, so a
-  grant ended at the first one that arrived; they are now a late
-  `function_call_output` and `agenttool:event` items, which are no user
-  message, and only a person's message ends a scope. The model is still
-  sent a user-role frame of each, an offer made when the request is
-  built that the scope does not read.
+- Unchanged, and now said: under `WithSkillGrantScope` a background result
+  and an event end a grant scope as they did when they were user
+  messages. A task's late output, an `agenttool:event` item and an
+  `agenttool:event_gap` item end it as a user message does, in the live
+  count and tail test and in a restart's replay, so an approval given
+  until the next message does not outlive a run that background work or
+  an untrusted event started with no person present; an interim output
+  and an ordinary call output do not. A record that holds the late
+  result as a user message replays as before. The note and the refusal
+  that say the grants ended now say "ended with new input (the user's
+  message, a background result or an event)" in place of "the user's new
+  message" and "the user's last message".
 - `WithFilter`'s doc: a filter of the host's own must keep the
   `agenttool:event` and `agenttool:event_gap` items.
 - Docs: `WithProviderSlugs` in the README and the manual is now

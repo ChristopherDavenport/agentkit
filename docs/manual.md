@@ -1279,7 +1279,7 @@ refuseEndedGrant := func(ctx context.Context, info agentturn.ToolCallInfo) (*age
 	if v.Rule == nil && hooksGiven { // yours..., or WithPolicy's options, which may add some
 		return nil, nil // the default's ask or a hook's: a grant would not have changed it
 	}
-	reason := "the tools skill " + skills[0] + " granted ended with the user's last message; " +
+	reason := "the tools skill " + skills[0] + " granted ended with new input (the user's message, a background result or an event); " +
 		"read the skill again with the " + agentskill.ToolName + " tool, then make this call again"
 	return &agentturn.ToolDecision{Action: agentturn.Block, By: agentpolicy.ByPolicy, Reason: reason}, nil
 }
@@ -1385,9 +1385,6 @@ fold := func(ctx context.Context, f compact.Fold) error {
 opts := []compact.Option{compact.WithModelOfRequest(), compact.WithOnFold(fold)}
 if summariser != model { // WithCompactionModel
 	opts[0] = compact.WithModel(name)
-}
-if frame != nil { // WithEventFrame
-	opts = append(opts, compact.WithEventFrame(frame))
 }
 if frame != nil { // WithEventFrame
 	opts = append(opts, compact.WithEventFrame(frame))
@@ -1518,25 +1515,44 @@ the context passes it in `yours`.
 ## `BeforeTurn`
 
 ```go
-// userMarkOf is the user message items are under: how many user
-// messages they hold and a digest of the last one, its role and the JSON
-// of its content; false when they hold none.
+// endsScope is the input that ends a grant scope: a user message, and
+// what a harness delivers in no person's name: a late output of a task
+// (an output marked late; an interim one is not), an event item or an
+// event gap item. They were user messages before agentturn v0.0.56 and
+// ended a scope then, so an approval given until the next message does
+// not outlive a run that background work or an event started.
+endsScope := func(item openresponses.Item) bool {
+	item, _ = agentturn.Unhide(item)
+	switch it := item.(type) {
+	case *openresponses.Message:
+		return it.Role == openresponses.RoleUser
+	case *openresponses.FunctionCallOutput:
+		_, late := openresponses.ItemLate(it)
+		return late
+	}
+	if _, ok := agenttool.EventOf(item); ok {
+		return true
+	}
+	_, ok := agenttool.EventGapOf(item)
+	return ok
+}
+
+// userMarkOf is the input items are under: how many items that end a
+// scope they hold and a digest of the last one, a message's role and the
+// JSON of its content, another item's JSON; false when they hold none.
 userMarkOf := func(items openresponses.Items) (userMark, bool) {
 	var mark userMark
-	var last *openresponses.Message
+	var last openresponses.Item
 	for _, item := range items {
-		item, _ := agentturn.Unhide(item)
-		if m, ok := item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+		if endsScope(item) {
 			mark.n++
-			last = m
+			last = item
 		}
 	}
 	if last == nil {
 		return userMark{}, false
 	}
-	content, _ := json.Marshal(last.Content)
-	sum := sha256.Sum256(append([]byte(string(last.Role)+"\x00"), content...))
-	return userMark{n: mark.n, digest: hex.EncodeToString(sum[:])}, true
+	return userMark{n: mark.n, digest: scopeDigest(last)}, true // sha256 of "<role>\x00" and the content JSON, or "item\x00" and the item's JSON
 }
 
 revokeOnUserMessage := func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
@@ -1582,23 +1598,24 @@ revokeOnUserMessage := func(ctx context.Context, info agentturn.TurnStartInfo) (
 	if len(ended) == 0 {
 		return nil, nil
 	}
-	// "The tools these skills granted ended with the user's new message:
+	// "The tools these skills granted ended with new input (the user's message, a background result or an event):
 	// sysinfo (bash(uptime:*)). ... read the skill again with the skill
 	// tool, even if its instructions are already above."
 	return openresponses.Items{openresponses.DeveloperText(grantsEndedNote(ended))}, nil
 }
 
 // newUserMessage: the transcript's tail, back to the last item the model
-// or a tool produced, holds a user message. Anything else, a developer
-// note, an item reference, a compaction, is passed over.
+// or a tool produced, holds input that ends a scope, endsScope: a late
+// output is itself the new input. Anything else, a developer note, an
+// item reference, a compaction, is passed over.
 newUserMessage := func(tr agentturn.Transcript) bool {
 	for i := len(tr) - 1; i >= 0; i-- {
+		if endsScope(tr[i]) {
+			return true
+		}
 		item, _ := agentturn.Unhide(tr[i])
 		switch it := item.(type) {
 		case *openresponses.Message:
-			if it.Role == openresponses.RoleUser {
-				return true
-			}
 			if it.Role == openresponses.RoleAssistant {
 				return false
 			}
@@ -1736,7 +1753,8 @@ The order on the session's path is the message, the grant's verdicts,
 then the read's record. A restart's replay finds a read by its
 namespace and takes the verdicts before it, so it grants a read made
 for the person again exactly as it does the model's, and under the
-scope it starts after the path's last user message, which is the
+scope it starts after the path's last input that ends a scope, a user
+message or a late output or event, which for a skill message is the
 message that carries the skill. The read makes no facts claim: the
 product acts for the person, and what the person may read is the
 product's to decide before it composes the message.

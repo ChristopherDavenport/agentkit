@@ -2068,7 +2068,7 @@ func TestSkillGrantScopeEndsAGrantAnotherKitReceivedTheMessageFor(t *testing.T) 
 	}
 	// Only the ended grant allowed the refund, so the kit refuses it
 	// naming the skill (#76) rather than the engine holding it.
-	refused := outputsSaying(agent.State().Transcript, "ended with the user's last message")
+	refused := outputsSaying(agent.State().Transcript, "ended with new input")
 	if refunds != 0 || end.Reason != agentturn.ReasonDone || len(refused) != 1 || !strings.Contains(refused[0], "skill refunds granted") {
 		t.Errorf("issue_refund ran %d times, run ended %q, refusals %q; want it refused under message 2 naming the refunds skill", refunds, end.Reason, refused)
 	}
@@ -2328,7 +2328,7 @@ func TestACallOnlyAnEndedGrantAllowedIsRefusedNamingTheSkill(t *testing.T) {
 				t.Fatal(err)
 			}
 			tr := agent.State().Transcript
-			ours := outputsSaying(tr, "ended with the user's last message")
+			ours := outputsSaying(tr, "ended with new input")
 			switch c.want {
 			case "blocked":
 				if len(ours) != 1 || !strings.Contains(ours[0], "skill clock granted") || !strings.Contains(ours[0], "read the skill again with the "+agentskill.ToolName+" tool") {
@@ -2440,7 +2440,7 @@ func TestTheKitsQuestionToTheEngineIsNoDecision(t *testing.T) {
 			}
 			// Where no ask rule is behind the question, the product's hook
 			// is respected: it defers the call, and the kit refuses nothing.
-			if c.wantHeld && len(outputsSaying(agent.State().Transcript, "ended with the user's last message")) != 0 {
+			if c.wantHeld && len(outputsSaying(agent.State().Transcript, "ended with new input")) != 0 {
 				t.Fatal("the kit answered a hook's question with a refusal naming a skill")
 			}
 			if hookCalls != c.wantHook {
@@ -2515,7 +2515,7 @@ func TestARefusalInABatchDoesNotHoldItsSiblings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := outputsSaying(agent.State().Transcript, "ended with the user's last message")
+	refused := outputsSaying(agent.State().Transcript, "ended with new input")
 	if end.Reason != agentturn.ReasonDone || len(end.Pending) != 0 || runs["other"] != 1 || runs["act"] != 1 || len(refused) != 1 {
 		t.Fatalf("run ended %q with %d pending, runs %v, refusals %q; want done, the other run beside the refused act", end.Reason, len(end.Pending), runs, refused)
 	}
@@ -2622,7 +2622,7 @@ func TestAReplayedGrantSurvivesARestartAfterAFold(t *testing.T) {
 		t.Errorf("git log did not run under the grant: ended %q, ran %v", end.Reason, ran[max(0, len(ran)-3):])
 	}
 	for _, item := range resumed.State().Transcript {
-		if m, ok := item.(*openresponses.Message); ok && m.Role == openresponses.RoleDeveloper && strings.Contains(m.Text(), "ended with the user's new message") {
+		if m, ok := item.(*openresponses.Message); ok && m.Role == openresponses.RoleDeveloper && strings.Contains(m.Text(), "ended with new input") {
 			t.Errorf("the restart's first turn was told a grant ended: %q", m.Text())
 		}
 	}
@@ -2688,7 +2688,7 @@ func TestAnEndedGrantOfASkillNoLongerListedRefusesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refused := outputsSaying(agent.State().Transcript, "ended with the user's last message")
+	refused := outputsSaying(agent.State().Transcript, "ended with new input")
 	if end.Reason != agentturn.ReasonInputRequired || len(end.Pending) != 1 || len(refused) != 0 || runs != 1 {
 		t.Fatalf("run ended %q with %d pending, refusals %q, act ran %d times; want the engine's ask for a skill no longer listed", end.Reason, len(end.Pending), refused, runs)
 	}
@@ -2753,7 +2753,7 @@ func TestAReadThatGrantsNothingStillEndsTheRefusal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			refused := outputsSaying(agent.State().Transcript, "ended with the user's last message")
+			refused := outputsSaying(agent.State().Transcript, "ended with new input")
 			if end.Reason != agentturn.ReasonInputRequired || len(refused) != 0 || runs != 1 {
 				t.Fatalf("run ended %q, refusals %q, act ran %d; want the engine's ask after the skill was read again and grants nothing", end.Reason, refused, runs)
 			}
