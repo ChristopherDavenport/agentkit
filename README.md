@@ -36,14 +36,15 @@ defer kit.Attach(agent)()
 
 The kit builds no model: `WithModel` takes the product's. A model that
 is an `openresponses.ClientAdapter` over a provider's own API, such as
-OpenAI's or OpenRouter's, is built with `openresponses.WithProviderSlugs()`,
-`client.AsAdapter(openresponses.WithProviderSlugs())`, so it leaves out
-an item another provider stamped, such as Claude's
+OpenAI's or OpenRouter's, is built with
+`client.AsAdapter(openresponses.WithIssuer("openai"))`, naming who stands
+behind the upstream: it stamps the records the upstream returns with that
+issuer and leaves out an item another issuer stamped, such as Claude's
 `anthropic.redacted_thinking` after a model switch or a handoff, which
-the loop keeps and the provider refuses (openresponses v0.0.18,
-extensions §1.6). A proxy in front of an Open Responses server over the
-Claude adapter names the slugs its upstream takes,
-`WithProviderSlugs("anthropic")`.
+the loop keeps and the provider refuses (openresponses v0.0.24,
+extensions §1.5 and §1.6). A proxy in front of an Open Responses server
+over the Claude adapter names the issuers its upstream takes besides its
+own, `WithAcceptedIssuers("anthropic")`.
 
 `New` does the work that can fail — discovery, validation, opening the
 session, dialing MCP — and reports it once. The skill directories are
@@ -380,10 +381,10 @@ a2a.
 
 | library | version |
 |---|---|
-| `openresponses` | v0.0.23 |
-| `agenttool`, `agenttool/mcpclient` | v0.0.37 |
-| `agentturn`, `agentturn/session` | v0.0.52 |
-| `agentsession` | v0.0.45 |
+| `openresponses` | v0.0.26 |
+| `agenttool`, `agenttool/mcpclient` | v0.0.39 |
+| `agentturn`, `agentturn/session` | v0.0.56 |
+| `agentsession` | v0.0.47 |
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.14 |
 | `agentmemory` | v0.0.15 |

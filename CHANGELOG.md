@@ -3,6 +3,22 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Dependencies: agentturn and `agentturn/session` v0.0.56, up from
+  v0.0.52: a task's late result is delivered and recorded as the call's
+  late `function_call_output` (not a user message), events as
+  `agenttool:event` and `agenttool:event_gap` items, `Config.FrameLateResult`
+  and `Config.FrameEvent` frame offers made when a request is built,
+  new `Config.PresentRequest` and `Config.EventDataBytes`,
+  `agentturn.FrameEvents`, `compact.WithEventFrame`. agenttool and
+  `agenttool/mcpclient` v0.0.39, up from v0.0.37: the two event item
+  types. agentsession v0.0.47, up from v0.0.45: format 0.26
+  (presentations, late outputs). openresponses v0.0.26, up from v0.0.23:
+  late outputs and presentations, and the issuer rule of v0.0.24
+  (`WithProviderSlugs` is now `WithIssuer` and `WithAcceptedIssuers`).
+  `examples/a2a` follows, with `front/a2a` and `tools/a2a` v0.0.56.
+
 ## v0.0.31 - 2026-12-16
 
 - Added: `WithDeferredMCP(servers...)` and `DeferredMCP`, MCP servers the
