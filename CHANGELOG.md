@@ -3,6 +3,61 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: the kit hands recorded presentations back. `Config.PresentRequest`
+  is always set, to the hook of the recorder of the conversation the
+  request is for, the one on the run's context (`ContextWithRecorder`),
+  else the kit's own, and nothing with neither, so a late output or an
+  event item the model was sent a frame for in the item's place is sent
+  the same way on every later request, whether or not tasks or events
+  are on, and a kit with no recorder of its own serving conversations
+  through `ContextWithRecorder` hands each its own presentations.
+  `WithPresentRequest(fn)` adds a host's hook, joined after it with
+  `agentturn.ChainPresentRequest`, so it sees the request with the
+  presentations on it.
+- Changed: a child `WithChildAgent` builds takes the same hook, which
+  finds the child's own session's presentations; `ChildConfig` leaves `PresentRequest` as given.
+  `ForkConfig` keeps `FrameLateResult`, `FrameEvent` and `PresentRequest`
+  (it cleared the two frames): a fork's input holds its parent's late
+  outputs and event items, and a fork that framed them with the default
+  would send other text than its parent for the same item. The frames
+  only frame; the fork's `Tasks`, `Events` and `Consent` stay off.
+- Added: under `WithEventFrame`, compaction frames the events a fold
+  sends with the host's frame (`compact.WithEventFrame`), before the
+  options a product passes, so its own wins. In the loop's own call of
+  the transform the loop's frame is used, as before; the option is for a
+  transform a host calls itself.
+- Unchanged, and now said: under `WithSkillGrantScope` a background result
+  and an event end a grant scope as they did when they were user
+  messages. A task's late output, an `agenttool:event` item and an
+  `agenttool:event_gap` item end it as a user message does, in the live
+  count and tail test and in a restart's replay, so an approval given
+  until the next message does not outlive a run that background work or
+  an untrusted event started with no person present; an interim output
+  and an ordinary call output do not. A record that holds the late
+  result as a user message replays as before. The note and the refusal
+  that say the grants ended now say "ended with new input (the user's
+  message, a background result or an event)" in place of "the user's new
+  message" and "the user's last message".
+- `WithFilter`'s doc: a filter of the host's own must keep the
+  `agenttool:event` and `agenttool:event_gap` items.
+- Docs: `WithProviderSlugs` in the README and the manual is now
+  `WithIssuer` and `WithAcceptedIssuers`.
+- Dependencies: agentturn and `agentturn/session` v0.0.56, up from
+  v0.0.52: a task's late result is delivered and recorded as the call's
+  late `function_call_output` (not a user message), events as
+  `agenttool:event` and `agenttool:event_gap` items, `Config.FrameLateResult`
+  and `Config.FrameEvent` frame offers made when a request is built,
+  new `Config.PresentRequest` and `Config.EventDataBytes`,
+  `agentturn.FrameEvents`, `compact.WithEventFrame`. agenttool and
+  `agenttool/mcpclient` v0.0.39, up from v0.0.37: the two event item
+  types. agentsession v0.0.47, up from v0.0.45: format 0.26
+  (presentations, late outputs). openresponses v0.0.26, up from v0.0.23:
+  late outputs and presentations, and the issuer rule of v0.0.24
+  (`WithProviderSlugs` is now `WithIssuer` and `WithAcceptedIssuers`).
+  `examples/a2a` follows, with `front/a2a` and `tools/a2a` v0.0.56.
+
 ## v0.0.31 - 2026-12-16
 
 - Added: `WithDeferredMCP(servers...)` and `DeferredMCP`, MCP servers the

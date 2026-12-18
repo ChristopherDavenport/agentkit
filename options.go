@@ -154,6 +154,7 @@ type settings struct {
 	beforeModelCall []func(context.Context, *openresponses.Request) error
 	beforeToolCall  []func(context.Context, agentturn.ToolCallInfo) (*agentturn.ToolDecision, error)
 	afterToolCall   []func(context.Context, agentturn.ToolResultInfo) (*agentturn.ToolOverride, error)
+	presentRequest  []func(context.Context, *openresponses.Request)
 	elicitor        agenttool.Elicitor
 	elicitBy        string
 	questionEvents  bool
@@ -1319,6 +1320,10 @@ func WithChildAgent(cfg agentturn.Config, opts ...ChildOption) Option {
 						return nil, err
 					}
 				}
+				// The child's requests are handed back the presentations
+				// of the child's own path, by the recorder of the run that
+				// makes them, when it has one.
+				cfg.PresentRequest = agentturn.ChainPresentRequest(k.presentRecorded, cfg.PresentRequest)
 				// A fresh slice: appending to the caller's options would
 				// grow their array and make two child agents share it.
 				all := make([]childagent.Option, 0, len(c.opts)+3)
@@ -1742,8 +1747,27 @@ func WithTransform(fn func(context.Context, agentturn.Transcript) (agentturn.Tra
 	return func(s *settings) { s.transform = fn }
 }
 
+// WithPresentRequest adds a hook the loop calls last on every request it
+// builds or revises, agentturn's Config.PresentRequest: where a request
+// is given the presentations a host holds for items it sends, such as a
+// late output or an event. The kit sets the hook of the recorder of the
+// conversation the request is for first,
+// [github.com/ChristopherDavenport/agentturn/session.Recorder.PresentRequest]
+// of the one [ContextWithRecorder] put on the run's context, else the
+// kit's own, which hands back the presentations recorded for the path,
+// and joins fn after it with [agentturn.ChainPresentRequest], so fn sees
+// the request with those on it. Several are joined in the order given. A nil
+// fn is passed over.
+func WithPresentRequest(fn func(context.Context, *openresponses.Request)) Option {
+	return func(s *settings) { s.presentRequest = append(s.presentRequest, fn) }
+}
+
 // WithFilter sets the filter that drops app-only items before each
-// model call. nil, the default, means [agentturn.DefaultFilter].
+// model call. nil, the default, means [agentturn.DefaultFilter]. A
+// filter of the host's own must keep the items of type
+// agenttool:event and agenttool:event_gap, which are how an event and a
+// note that events were lost reach the model; [agentturn.DefaultFilter]
+// and [agentturn.VisibleFilter] keep both.
 func WithFilter(fn func(agentturn.Transcript) agentturn.Transcript) Option {
 	return func(s *settings) { s.filter = fn }
 }

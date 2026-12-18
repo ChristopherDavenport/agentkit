@@ -5,14 +5,14 @@ go 1.25.0
 require (
 	github.com/ChristopherDavenport/agentmemory v0.0.15
 	github.com/ChristopherDavenport/agentpolicy v0.0.22
-	github.com/ChristopherDavenport/agentsession v0.0.45
+	github.com/ChristopherDavenport/agentsession v0.0.47
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6
-	github.com/ChristopherDavenport/agenttool v0.0.37
-	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.37
-	github.com/ChristopherDavenport/agentturn v0.0.52
-	github.com/ChristopherDavenport/agentturn/session v0.0.52
-	github.com/ChristopherDavenport/openresponses v0.0.23
+	github.com/ChristopherDavenport/agenttool v0.0.39
+	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.39
+	github.com/ChristopherDavenport/agentturn v0.0.56
+	github.com/ChristopherDavenport/agentturn/session v0.0.56
+	github.com/ChristopherDavenport/openresponses v0.0.26
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
 

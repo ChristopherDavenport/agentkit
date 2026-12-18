@@ -31,7 +31,7 @@ and no fold is recorded.
 | field | the kit's option | what a product writes instead |
 |---|---|---|
 | `Name`, `Description` | `WithName` | assign them |
-| `Model`, `ModelName` | `WithModel` | assign them; the kit builds no adapter, so a model that is an `openresponses.ClientAdapter` over a provider's own API is the product's `client.AsAdapter(openresponses.WithProviderSlugs())`, which leaves out an item under another provider's slug that the loop keeps (`Config.Model`'s doc, agentturn v0.0.35) |
+| `Model`, `ModelName` | `WithModel` | assign them; the kit builds no adapter, so a model that is an `openresponses.ClientAdapter` over a provider's own API is the product's `client.AsAdapter(openresponses.WithIssuer(name))`, which leaves out an item another issuer stamped that the loop keeps (`Config.Model`'s doc; openresponses v0.0.24) |
 | `Request`, `RequestExtra`, `Reasoning`, `Text`, `MaxTurns`, `Filter` | `WithRequest`, `WithRequestExtra`, `WithReasoning`, `WithText`, `WithMaxTurns`, `WithFilter` | assign them; the kit copies them through and owns no member of any |
 | `Retry`, `ToolExecution`, `MaxParallelTools` | `WithRetry`, `WithToolExecution`, `WithMaxParallelTools` | assign them; the kit contests none of them and reads none of them |
 | `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
@@ -43,11 +43,13 @@ and no fold is recorded.
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
-| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithBudget(n), theirs...).Transform)` (`compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; a conversation given a budget of its own (`Kit.SetCompactionBudgetFor`) folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)` — see below |
+| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; a conversation given a budget of its own (`Kit.SetCompactionBudgetFor`) folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)` — see below |
 | `Tasks`, `KeepTasksOnAbort`, `FrameLateResult` | `WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame` | assign them; the kit copies them through (experimental, agenttool RFC 0002) |
 | `RedeliverLate` | `WithTasks` with a session | `rec.Redeliver`, so a late result queued without a run is recorded first; without a session the kit leaves it nil, and the agent queues it with `Agent.Redeliver` |
 | `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
+| `PresentRequest` | `WithPresentRequest` (and `WithSession`, `WithResumedSession`, `WithRecorder`, `ContextWithRecorder` for the recorder) | `agentturn.ChainPresentRequest(func(ctx, req) { if rec := recorderFor(ctx); rec != nil { rec.PresentRequest(ctx, req) } }, yours...)`, where `recorderFor` is `agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`: the hook of the recorder of the conversation the request is for goes first, so it puts that conversation's recorded presentations back on the request, and then the product's, which sees the request with them; set always, whether or not tasks or events are on and whether or not the kit has a recorder of its own, since a kit serving conversations through `ContextWithRecorder` has none; with no recorder on the context or the kit it does nothing |
 | `OnWatchError` | — | the kit never sets it: watched sources are the product's, started with `agent.Watch`, so the product assigns it (experimental, agenttool RFC 0002) |
+| `EventDataBytes` | — | the kit never sets it: the loop's default (`agentturn.EventDataBytesDefault`) bounds an event's data, and a product that wants another bound assigns it (experimental, agenttool RFC 0002) |
 | `ToolRecorder` | `WithSession`, `WithResumedSession`, `WithRecorder` | `rec.RecordFunc()`; without a session the kit leaves it nil, and the loop honours a recorder the product installs with `agenttool.ContextWithRecorder` on the prompt's context |
 | `ToolElicitor` | `WithToolElicitor`, `WithQuestionEvents` | under `WithToolElicitor`, a function that calls `rec.Elicitor(by, fn)` for the run's recorder, `recorderFor(ctx)` below, and `fn` without one; under `WithQuestionEvents`, a function that asks the elicitor the run's context names, `ask, ok := agentkit.QuestionsFromContext(ctx)` then `ask(ctx, q)`, else the Control on it, `c, ok := agentkit.ControlFromContext(ctx)` then `c.Elicitor()(ctx, q)` (both `kit.QuestionsFor(agent)`: a function over `agent.QuestionElicitor()` by `agentsession.ByHuman`, whose answer sets `Answer.By` to `agenttool.ByHuman` when the reply names no decider, so questions are events the front answers with `agent.Reply`), and with neither answers `agenttool.ActionCancel` through `rec.Elicitor(agentsession.ByPolicy, …)`; it also dials the MCP servers as `WithToolElicitor` does, with `mcpclient.WithElicitation()`. Without either the kit leaves it nil: an elicitor on the prompt's context applies, and with none a tool's question goes unasked. The loop asks the same elicitor about a nested call a tool makes with `agenttool.Invoke` that the policy defers (agentturn v0.0.35, RFC 0001 Nested calls), and never one the invoking tool put on its own context, so a nested call's approval reaches the product only through this field or an elicitor on the prompt's context. `Kit.Control(agent)` gives an agent whose config has none the kit's |
 
@@ -750,7 +752,15 @@ or `WithRecorder`, since under a kit with none a call run again with
 no recorder on its context would start the child afresh and repeat its
 work; it adds nothing else, so a
 product that builds its own child hands it to `WithTools` and the
-result is the same tool. `WithChildAgent(childCfg, agentkit.ChildParts(ids...))`
+result is the same tool, except that the
+child's `PresentRequest` is `agentturn.ChainPresentRequest(present, childCfg.PresentRequest)`
+with `present` calling `rec.PresentRequest(ctx, req)` for `rec` the run's
+recorder (`agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`),
+which takes the writer from the run on the context, so the child's
+requests are handed back the child's own session's presentations, and a
+run no recorder writes is handed none. `kit.ChildConfig` leaves
+`PresentRequest` as given: a product building its own child sets it so.
+`WithChildAgent(childCfg, agentkit.ChildParts(ids...))`
 is the same line with `childCfg` replaced by
 `kit.ChildConfig(childCfg, ids...)`, which a product building its own
 child calls from `WithDeferredTools`, the kit being what holds the
@@ -762,9 +772,13 @@ configuration decided at each call: `childagent.WithCallConfig` returns
 tool, `childagent.WithFork` is the run's recorder's `ForkCall`, and the
 observer, run context and record are bound as for `WithChildAgent`.
 `ForkConfig` is a plain function over a configuration, which clears
-`Tasks`, `KeepTasksOnAbort`, `FrameLateResult`, `RedeliverLate`,
-`Events`, `Consent`, `FrameEvent` and `ToolElicitor` and leaves every
-other field as it is:
+`Tasks`, `KeepTasksOnAbort`, `RedeliverLate`, `Events`, `Consent` and
+`ToolElicitor` and leaves every other field as it is. `FrameLateResult`,
+`FrameEvent` and `PresentRequest` stay: the fork's input opens with its
+parent's path, which can hold late outputs and event items, and the
+frames only frame them, starting no task or event, so the fork offers a
+custom frame's bytes as its parent did, and the recorder's hook hands
+back the presentations recorded on the fork's path:
 
 ```go
 agentkit.WithDeferredTools(func(kit *agentkit.Kit) ([]agenttool.Tool, error) {
@@ -1265,7 +1279,7 @@ refuseEndedGrant := func(ctx context.Context, info agentturn.ToolCallInfo) (*age
 	if v.Rule == nil && hooksGiven { // yours..., or WithPolicy's options, which may add some
 		return nil, nil // the default's ask or a hook's: a grant would not have changed it
 	}
-	reason := "the tools skill " + skills[0] + " granted ended with the user's last message; " +
+	reason := "the tools skill " + skills[0] + " granted ended with new input (the user's message, a background result or an event); " +
 		"read the skill again with the " + agentskill.ToolName + " tool, then make this call again"
 	return &agentturn.ToolDecision{Action: agentturn.Block, By: agentpolicy.ByPolicy, Reason: reason}, nil
 }
@@ -1371,6 +1385,9 @@ fold := func(ctx context.Context, f compact.Fold) error {
 opts := []compact.Option{compact.WithModelOfRequest(), compact.WithOnFold(fold)}
 if summariser != model { // WithCompactionModel
 	opts[0] = compact.WithModel(name)
+}
+if frame != nil { // WithEventFrame
+	opts = append(opts, compact.WithEventFrame(frame))
 }
 opts = append(opts, compact.WithBudget(n))
 opts = append(opts, yours...)
@@ -1498,25 +1515,44 @@ the context passes it in `yours`.
 ## `BeforeTurn`
 
 ```go
-// userMarkOf is the user message items are under: how many user
-// messages they hold and a digest of the last one, its role and the JSON
-// of its content; false when they hold none.
+// endsScope is the input that ends a grant scope: a user message, and
+// what a harness delivers in no person's name: a late output of a task
+// (an output marked late; an interim one is not), an event item or an
+// event gap item. They were user messages before agentturn v0.0.56 and
+// ended a scope then, so an approval given until the next message does
+// not outlive a run that background work or an event started.
+endsScope := func(item openresponses.Item) bool {
+	item, _ = agentturn.Unhide(item)
+	switch it := item.(type) {
+	case *openresponses.Message:
+		return it.Role == openresponses.RoleUser
+	case *openresponses.FunctionCallOutput:
+		_, late := openresponses.ItemLate(it)
+		return late
+	}
+	if _, ok := agenttool.EventOf(item); ok {
+		return true
+	}
+	_, ok := agenttool.EventGapOf(item)
+	return ok
+}
+
+// userMarkOf is the input items are under: how many items that end a
+// scope they hold and a digest of the last one, a message's role and the
+// JSON of its content, another item's JSON; false when they hold none.
 userMarkOf := func(items openresponses.Items) (userMark, bool) {
 	var mark userMark
-	var last *openresponses.Message
+	var last openresponses.Item
 	for _, item := range items {
-		item, _ := agentturn.Unhide(item)
-		if m, ok := item.(*openresponses.Message); ok && m.Role == openresponses.RoleUser {
+		if endsScope(item) {
 			mark.n++
-			last = m
+			last = item
 		}
 	}
 	if last == nil {
 		return userMark{}, false
 	}
-	content, _ := json.Marshal(last.Content)
-	sum := sha256.Sum256(append([]byte(string(last.Role)+"\x00"), content...))
-	return userMark{n: mark.n, digest: hex.EncodeToString(sum[:])}, true
+	return userMark{n: mark.n, digest: scopeDigest(last)}, true // sha256 of "<role>\x00" and the content JSON, or "item\x00" and the item's JSON
 }
 
 revokeOnUserMessage := func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
@@ -1562,23 +1598,24 @@ revokeOnUserMessage := func(ctx context.Context, info agentturn.TurnStartInfo) (
 	if len(ended) == 0 {
 		return nil, nil
 	}
-	// "The tools these skills granted ended with the user's new message:
+	// "The tools these skills granted ended with new input (the user's message, a background result or an event):
 	// sysinfo (bash(uptime:*)). ... read the skill again with the skill
 	// tool, even if its instructions are already above."
 	return openresponses.Items{openresponses.DeveloperText(grantsEndedNote(ended))}, nil
 }
 
 // newUserMessage: the transcript's tail, back to the last item the model
-// or a tool produced, holds a user message. Anything else, a developer
-// note, an item reference, a compaction, is passed over.
+// or a tool produced, holds input that ends a scope, endsScope: a late
+// output is itself the new input. Anything else, a developer note, an
+// item reference, a compaction, is passed over.
 newUserMessage := func(tr agentturn.Transcript) bool {
 	for i := len(tr) - 1; i >= 0; i-- {
+		if endsScope(tr[i]) {
+			return true
+		}
 		item, _ := agentturn.Unhide(tr[i])
 		switch it := item.(type) {
 		case *openresponses.Message:
-			if it.Role == openresponses.RoleUser {
-				return true
-			}
 			if it.Role == openresponses.RoleAssistant {
 				return false
 			}
@@ -1716,7 +1753,8 @@ The order on the session's path is the message, the grant's verdicts,
 then the read's record. A restart's replay finds a read by its
 namespace and takes the verdicts before it, so it grants a read made
 for the person again exactly as it does the model's, and under the
-scope it starts after the path's last user message, which is the
+scope it starts after the path's last input that ends a scope, a user
+message or a late output or event, which for a skill message is the
 message that carries the skill. The read makes no facts claim: the
 product acts for the person, and what the person may read is the
 product's to decide before it composes the message.

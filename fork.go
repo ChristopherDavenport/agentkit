@@ -30,14 +30,25 @@ var ErrNoForkRecorder = errors.New("agentkit: no recorder writes the conversatio
 // What it takes out belongs to the conversation the fork left, and
 // outlives a child:
 //
-//   - Tasks, KeepTasksOnAbort, FrameLateResult and RedeliverLate: a
-//     child's loop waits on no task and takes no late result, so a call
-//     of the fork's is not a task, and what its parent started stays its
-//     parent's.
-//   - Events, Consent and FrameEvent: no event starts a run of a child.
+//   - Tasks, KeepTasksOnAbort and RedeliverLate: a child's loop waits on
+//     no task and takes no late result, so a call of the fork's is not a
+//     task, and what its parent started stays its parent's.
+//   - Events and Consent: no event starts a run of a child.
 //   - ToolElicitor: a child's questions are its caller's to put, through
 //     the elicitor on the call's context, which childagent.WithAskParent
 //     also asks the fork's held calls through.
+//
+// What it keeps, beside everything that shapes a request, is what lets
+// the fork send the parent's items as the parent sent them. The fork's
+// input opens with its parent's path, which can hold late outputs and
+// event items, and a request carries the offer for each, framed by
+// FrameLateResult and FrameEvent, which only frame: the loop reads them
+// where it builds a request, and neither starts a task or an event, so
+// the fork keeps both, and a custom frame of the parent's gives the fork
+// the same bytes for the same item, as a provider's cache of the prefix
+// needs. PresentRequest stays too: with a recorder it hands back the
+// presentations recorded on the fork's path, which opens with the
+// parent's, by the writer of the fork's run.
 //
 // The kit's hooks read the conversation a request belongs to from its
 // context, [Kit.GrantScope], so run with the context [WithForkAgent]
@@ -56,8 +67,8 @@ var ErrNoForkRecorder = errors.New("agentkit: no recorder writes the conversatio
 // by tool_search after the fork's base are not the fork's, which holds
 // those loaded on its prefix.
 func ForkConfig(cfg agentturn.Config) agentturn.Config {
-	cfg.Tasks, cfg.KeepTasksOnAbort, cfg.FrameLateResult, cfg.RedeliverLate = false, false, nil, nil
-	cfg.Events, cfg.Consent, cfg.FrameEvent = false, nil, nil
+	cfg.Tasks, cfg.KeepTasksOnAbort, cfg.RedeliverLate = false, false, nil
+	cfg.Events, cfg.Consent = false, nil
 	cfg.ToolElicitor = nil
 	return cfg
 }

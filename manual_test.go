@@ -163,6 +163,7 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		agentkit.WithLateResultFrame(agentturn.LateResultItem),
 		agentkit.WithEvents("user"),
 		agentkit.WithEventFrame(agentturn.EventItem),
+		agentkit.WithPresentRequest(func(context.Context, *openresponses.Request) {}),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -196,6 +197,7 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		"Events":              cfg.Events,
 		"Consent":             cfg.Consent != nil,
 		"FrameEvent":          cfg.FrameEvent != nil,
+		"PresentRequest":      cfg.PresentRequest != nil,
 	}
 	for field, isSet := range set {
 		if !isSet {

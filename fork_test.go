@@ -165,7 +165,8 @@ func TestAForkHoldsTheToolsLoadedOnItsPrefix(t *testing.T) {
 
 // A fork runs under the kit's configuration as it stands at the call,
 // without what belongs to the conversation it left: tasks, events and
-// the elicitor are the root's.
+// the elicitor are the root's; the frames of late outputs and events,
+// and the presentation hook, stay, as the fork's input holds the parent's.
 func TestAForksConfigurationIsTheKitsWithoutWhatOutlivesAChild(t *testing.T) {
 	sessions := agentsession.NewMemoryStore()
 	model := &scriptModel{turns: []func(*openresponses.Emitter) error{
@@ -202,11 +203,17 @@ func TestAForksConfigurationIsTheKitsWithoutWhatOutlivesAChild(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.Tasks || got.KeepTasksOnAbort || got.FrameLateResult != nil || got.RedeliverLate != nil {
+	if got.Tasks || got.KeepTasksOnAbort || got.RedeliverLate != nil {
 		t.Error("the fork's configuration keeps its parent's tasks")
 	}
-	if got.Events || got.Consent != nil || got.FrameEvent != nil {
+	if got.Events || got.Consent != nil {
 		t.Error("the fork's configuration keeps its parent's events")
+	}
+	// The frames only frame the parent's late outputs and event items its
+	// input holds, and the hook hands back their presentations: neither
+	// starts a task or an event.
+	if (own.FrameLateResult != nil) != (got.FrameLateResult != nil) || (own.FrameEvent != nil) != (got.FrameEvent != nil) || got.PresentRequest == nil {
+		t.Error("the fork's configuration lost its parent's frames or presentation hook")
 	}
 	if got.ToolElicitor != nil {
 		t.Error("the fork's configuration keeps its parent's elicitor")
