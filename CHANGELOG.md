@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.33 - 2026-12-20
 
 - Added: `MCPConnectError{Index, Label, Err}`, the error `New` (and
   `AddMCP`, and a deferred server's start) returns, wrapped as before with
