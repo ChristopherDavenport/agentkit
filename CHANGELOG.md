@@ -3,6 +3,18 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Added: `MCPConnectError{Index, Label, Err}`, the error `New` (and
+  `AddMCP`, and a deferred server's start) returns, wrapped as before with
+  the same text, when an MCP server does not connect; `errors.As` finds
+  it. `Index` is the server's position among the `WithMCP` and
+  `WithMCPTransport` options, from zero (-1 for a deferred server).
+- Added: `WithMCPConnectFailure(fn)`: a server that fails to connect
+  during `New` is given to `fn`; nil skips it (nothing of it is kept and
+  `New` goes on), an error fails `New` with it. Not called once the
+  context is done. `AddMCP` and deferred starts are unchanged.
+
 ## v0.0.32 - 2026-12-17
 
 - Added: the kit hands recorded presentations back. `Config.PresentRequest`

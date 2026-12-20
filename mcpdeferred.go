@@ -345,7 +345,7 @@ func (k *Kit) dialDeferred(dv *deferredServer) (*mcpclient.Remote, error) {
 	}
 	// The prefix last, so it is the server's whatever Options say.
 	opts := append(slices.Clone(dv.d.Options), mcpclient.WithPrefix(dv.prefix))
-	return k.connectAs(ctx, mcpDial{transport: t, opts: opts}, dv.label)
+	return k.connectAs(ctx, mcpDial{transport: t, opts: opts}, -1, dv.label)
 }
 
 // transportWithin is what open returns, or ctx's error once ctx ends. open

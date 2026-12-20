@@ -836,7 +836,16 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 	for i, d := range s.mcp {
 		remote, err := k.connect(ctx, d, i)
 		if err != nil {
-			return err
+			var ce MCPConnectError
+			if s.mcpConnectFailure == nil || ctx.Err() != nil || !errors.As(err, &ce) {
+				return err
+			}
+			// The server's session and process were closed by the failed
+			// connect; skipping it leaves it in no list the kit keeps.
+			if herr := s.mcpConnectFailure(ce); herr != nil {
+				return herr
+			}
+			continue
 		}
 		k.remotes = append(k.remotes, remote)
 		k.remoteLabels = append(k.remoteLabels, "mcp:"+d.label(i))
@@ -847,11 +856,50 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 // connect dials one server. i is its position among every server the
 // kit has been given, from zero; its label numbers it from one.
 func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote, error) {
-	return k.connectAs(ctx, d, d.label(i))
+	return k.connectAs(ctx, d, i, d.label(i))
 }
 
-// connectAs is connect for a server named name in an error.
-func (k *Kit) connectAs(ctx context.Context, d mcpDial, name string) (*mcpclient.Remote, error) {
+// MCPConnectError is the error from [New] (and [Kit.AddMCP], and a
+// deferred server's start) when an MCP server does not connect: its
+// process could not be started, its transport could not be opened, or it
+// failed to initialize or list its tools. Reach it with [errors.As];
+// [WithMCPConnectFailure] hands it to a function. Match it by value:
+// `var ce agentkit.MCPConnectError; errors.As(err, &ce)`; a pointer
+// target does not match.
+//
+// Index is the server's 0-based position among the servers given by
+// [WithMCP] and [WithMCPTransport], counted together in option order:
+// the number in the label (#N) minus one. A server [Kit.AddMCP] adds is
+// numbered on from the last of those (the number is given back when its
+// connect fails or it is removed last), and its Index is that number
+// minus one. A [DeferredMCP] is not counted among them: its Index is -1
+// and its Label is the one the kit gives it. Label is the name the error
+// text uses, without the "mcp:" the kit's server labels carry.
+//
+// A server that was given an empty command is a mistake in the options,
+// not a failed connect, and is a plain error.
+type MCPConnectError struct {
+	Index int
+	Label string
+	Err   error
+
+	// stderr is the last of the server's own stderr, kept for the text.
+	stderr string
+}
+
+func (e MCPConnectError) Error() string {
+	s := fmt.Sprintf("agentkit: connecting to MCP server %s: %v", e.Label, e.Err)
+	if e.stderr != "" {
+		s += "; its stderr ended: " + e.stderr
+	}
+	return s
+}
+
+func (e MCPConnectError) Unwrap() error { return e.Err }
+
+// connectAs is connect for a server labelled name, at index i (-1 when
+// it is no WithMCP server's position).
+func (k *Kit) connectAs(ctx context.Context, d mcpDial, i int, name string) (*mcpclient.Remote, error) {
 	t := d.transport
 	var tail *stderrTail
 	if t == nil {
@@ -882,11 +930,7 @@ func (k *Kit) connectAs(ctx context.Context, d mcpDial, name string) (*mcpclient
 	}
 	remote, err := mcpclient.Connect(ctx, t, opts...)
 	if err != nil {
-		err = fmt.Errorf("agentkit: connecting to MCP server %s: %w", name, err)
-		if said := tail.String(); said != "" {
-			err = fmt.Errorf("%w; its stderr ended: %s", err, said)
-		}
-		return nil, err
+		return nil, MCPConnectError{Index: i, Label: name, Err: err, stderr: tail.String()}
 	}
 	return remote, nil
 }
