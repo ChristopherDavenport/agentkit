@@ -863,7 +863,9 @@ func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote,
 // deferred server's start) when an MCP server does not connect: its
 // process could not be started, its transport could not be opened, or it
 // failed to initialize or list its tools. Reach it with [errors.As];
-// [WithMCPConnectFailure] hands it to a function.
+// [WithMCPConnectFailure] hands it to a function. Match it by value:
+// `var ce agentkit.MCPConnectError; errors.As(err, &ce)`; a pointer
+// target does not match.
 //
 // Index is the server's 0-based position among the servers given by
 // [WithMCP] and [WithMCPTransport], counted together in option order:

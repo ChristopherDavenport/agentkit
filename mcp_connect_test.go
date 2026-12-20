@@ -207,13 +207,20 @@ func TestAnErrorFromTheMCPConnectFailureFunctionFailsNew(t *testing.T) {
 	}
 }
 
+// refusingAfterCancel refuses every connection with the context's error.
+type refusingAfterCancel struct{}
+
+func (refusingAfterCancel) Connect(ctx context.Context) (sdk.Connection, error) {
+	return nil, ctx.Err()
+}
+
 func TestACancelledContextDoesNotAskTheMCPConnectFailureFunction(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var calls int
 	_, err := agentkit.New(ctx,
 		agentkit.WithModel(stubModel{}, "m"),
-		agentkit.WithMCPTransport(goodServer(t, "x")),
+		agentkit.WithMCPTransport(refusingAfterCancel{}),
 		agentkit.WithMCPConnectFailure(func(agentkit.MCPConnectError) error {
 			calls++
 			return nil
@@ -224,5 +231,40 @@ func TestACancelledContextDoesNotAskTheMCPConnectFailureFunction(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("called %d times, want none", calls)
+	}
+}
+
+func TestASkippedMCPServerLeavesNoInstructionsAndTheCollisionOfTwoGoodOnesStillFails(t *testing.T) {
+	skip := agentkit.WithMCPConnectFailure(func(agentkit.MCPConnectError) error { return nil })
+
+	kit, err := agentkit.New(t.Context(),
+		agentkit.WithModel(stubModel{}, "m"),
+		agentkit.WithMCPTransport(refusing()),
+		agentkit.WithMCPTransport(serveInstructed(t, "lookup", "Use lookup first.")),
+		skip,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kit.Close()
+	for _, p := range kit.Parts() {
+		if strings.HasPrefix(p.ID, "mcp:#1 ") {
+			t.Errorf("part %q belongs to the skipped server", p.ID)
+		}
+	}
+	if _, ok := partByID(kit.Parts(), kit.MCPServers()[0].Label); !ok {
+		t.Errorf("the good server's instructions are missing: %v", kit.MCPServers()[0].Label)
+	}
+
+	_, err = agentkit.New(t.Context(),
+		agentkit.WithModel(stubModel{}, "m"),
+		agentkit.WithMCPTransport(refusing()),
+		agentkit.WithMCPTransport(serveMCP(t, "search")),
+		agentkit.WithMCPTransport(serveMCP(t, "search")),
+		skip,
+	)
+	var c agentkit.Conflict
+	if !errors.As(err, &c) {
+		t.Fatalf("err = %v, want a Conflict between the two good servers", err)
 	}
 }
