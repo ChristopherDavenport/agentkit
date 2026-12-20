@@ -684,7 +684,10 @@ things there. For a command `WithMCP` builds, `cmd.Stderr` is set to
 `WithMCPStderr`'s writer, with the last two kilobytes kept for the
 error `New` returns when the server fails to start. With
 `WithToolElicitor` set, `mcpclient.WithElicitation()` goes ahead of
-`opts`, since a client offers elicitation only when asked.
+`opts`, since a client offers elicitation only when asked. A failed
+connect is an `MCPConnectError`; under `WithMCPConnectFailure` a function
+decides whether the server is skipped (the product does the same by
+leaving it out of `remotes`) or `New` fails.
 
 `Kit.MCPServers()` and `Kit.MCP(label)` hand back those remotes by
 label, which by hand are the ones the product dialed and holds, for a

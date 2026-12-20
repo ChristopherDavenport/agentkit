@@ -109,6 +109,8 @@ type settings struct {
 	deferTools []deferred
 	mcp        []mcpDial
 	mcpStderr  io.Writer
+	// mcpConnectFailure is WithMCPConnectFailure's function.
+	mcpConnectFailure func(MCPConnectError) error
 	// deferredMCP is WithDeferredMCP's servers.
 	deferredMCP []DeferredMCP
 	// mcpResources is WithMCPResourceTools.
@@ -1071,6 +1073,32 @@ func WithoutMCPInstructions() Option {
 // stopping the server. A later call replaces an earlier one.
 func WithMCPStderr(w io.Writer) Option {
 	return func(s *settings) { s.mcpStderr = w }
+}
+
+// WithMCPConnectFailure lets a product skip an MCP server that does not
+// connect. Without it the first such server fails [New] with an
+// [MCPConnectError]. With it, fn is given each server of [WithMCP] and
+// [WithMCPTransport] that fails to connect during New: when fn returns
+// nil the server is skipped, with whatever was started for it closed,
+// and it contributes no tools, instructions or entry in [Kit.MCPServers]
+// or any other listing, while New goes on with the next server; the
+// servers after it keep the numbers in their labels they would have had.
+// When fn returns an error New fails with that error as it is, so
+// [errors.As] finds the MCPConnectError if fn returned it.
+//
+// fn is called at most once per server, in server order, from New's own
+// goroutine, and not at all once ctx is done: a cancelled New fails as it
+// does without the option. It is not called for an empty command, which is
+// a mistake in the options, nor for a server whose tools collide with
+// another's, which is found after the connects.
+//
+// The hook is for New's connects only. [Kit.AddMCP] and
+// [Kit.AddMCPTransport] return their error to the caller, and a
+// [DeferredMCP] that fails to start (first use, [Kit.StartMCP]) reports
+// it to the caller and its OnStart, as before. A later call replaces an
+// earlier one.
+func WithMCPConnectFailure(fn func(MCPConnectError) error) Option {
+	return func(s *settings) { s.mcpConnectFailure = fn }
 }
 
 // WithToolConflict is called when two tools claim one name at turn
