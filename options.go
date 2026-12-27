@@ -1992,6 +1992,7 @@ func (k *Kit) childContext(share bool) func(ctx context.Context, callID string) 
 // [ShareGrantScope], linked to nothing. name stands for the child in the
 // scope when no session names it.
 func (k *Kit) childRun(parentCtx, ctx context.Context, rec *session.Recorder, name string, share bool) context.Context {
+	ctx = context.WithValue(ctx, runKitKey{}, k)
 	callID := name
 	child := ""
 	if id := session.SessionIDFromContext(ctx); rec != nil && id != "" {

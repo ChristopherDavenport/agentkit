@@ -248,6 +248,7 @@ func QuestionsFromContext(ctx context.Context) (agenttool.Elicitor, bool) {
 // ([ContextWithRecorder]) stays, which is how one kit with no session
 // serves several conversations, each recorded in its own.
 func (c *Control) RunContext(ctx context.Context) context.Context {
+	ctx = context.WithValue(ctx, runKitKey{}, c.kit)
 	ctx = ContextWithControl(ctx, c)
 	ctx = ContextWithQuestions(ctx, c.Elicitor())
 	if c.kit.outputs != nil {

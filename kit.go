@@ -209,6 +209,10 @@ type Kit struct {
 	// ReloadSkills, newest first, which an agent not yet handed the new
 	// config still starts its runs with.
 	earlier [][]Part
+	// sent is the last renders the kit's own requests were sent, newest
+	// first, which PartsFor recognises: the contexts of one kit render at
+	// once, and each is recorded after another may have rendered.
+	sent []sentRender
 	// children are the compositions Kit.ChildConfig made, by the child's
 	// prompt and the groups it takes, which PartsFor recognises. Those
 	// made during New are pinned; recent holds the keys of the runtime
@@ -2290,9 +2294,9 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped})
 			}
 		}
+		req.Instructions = k.keepSent()
 		k.mu.Unlock()
 
-		req.Instructions = agentsession.JoinInstructions(r.sent)
 		if r.dropped {
 			// No block and no word on the tools, so no tool that writes
 			// over what the block would have shown.
@@ -2302,6 +2306,27 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 		}
 		return nil
 	}
+}
+
+// sentRender is the instructions a request of the kit's own was sent:
+// their text, their parts and what the layers left out of them.
+type sentRender struct {
+	text    string
+	parts   []Part
+	omitted [][]Omission
+}
+
+// keepSent keeps the render in k.parts for [Kit.PartsFor] and returns its
+// text. The caller holds mu.
+func (k *Kit) keepSent() string {
+	r := sentRender{
+		text:    agentsession.JoinInstructions(k.parts),
+		parts:   k.parts,
+		omitted: [][]Omission{k.omitted, k.partOmitted, k.mcpOmitted, k.memOmitted},
+	}
+	old := slices.DeleteFunc(k.sent, func(s sentRender) bool { return s.text == r.text })
+	k.sent = append([]sentRender{r}, old[:min(len(old), earlierConfigs-1)]...)
+	return r.text
 }
 
 // carriedNow is what a request of the kit's own would carry now beside
@@ -2333,7 +2358,7 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 	}
 
 	k.mu.Lock()
-	text, view := p.text, p.man
+	view := p.man
 	k.parts = p.sent
 	k.partOmitted = p.partOm
 	if k.mcpParts {
@@ -2348,6 +2373,7 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 			k.rendered.put(run, memoryRender{man: view, dropped: dropped})
 		}
 	}
+	text := k.keepSent()
 	k.mu.Unlock()
 	if memory {
 		if err := k.record(ctx, view); err != nil {
@@ -2848,7 +2874,9 @@ var ErrNoChildRecorder = errors.New("agentkit: no recorder writes the conversati
 // to choose, agentsession.NewSpawnID, and one the session already
 // carries is refused with agentsession.ErrSpawnIDRepeated.
 //
-// The child's agent is prompted with the context returned and observed
+// Call it on the kit the child's agent is built from, whose parts its
+// requests are then recorded with ([Kit.PartsFor]). The
+// child's agent is prompted with the context returned and observed
 // with [Kit.AttachChild], so its run is written to its own session,
 // whose header names the parent and the spawn: the foreground session's
 // export embeds its steps, and agentsession.DelegatedWork counts it. The
@@ -3686,25 +3714,44 @@ func (k *Kit) Parts() []Part {
 //	kit, err = agentkit.New(ctx, agentkit.WithRecorder(rec), ...)
 //
 // The recorder asks for every session it writes, a child run's among
-// them. A child whose config [Kit.ChildConfig] composed gets its own
-// parts, for the text its run starts with and for each request's
+// them. The kit whose agent runs is asked first, so one kit's PartsFor
+// serves the runs of every kit that records into its recorder, one built
+// while the session goes on among them: it is the kit whose
+// [Kit.StartChild], [Kit.ContinueChild] or [Control.RunContext] made the
+// run's context. A child whose config [Kit.ChildConfig] composed gets its
+// own parts, for the text its run starts with and for each request's
 // render; any other request whose instructions are not this kit's gets
 // nil, so the child keeps the string unless [PartsFrom] names its kit
-// too.
-// Concurrent runs off one kit share the last render, so a request from
-// the other run's render gets nil and is recorded as a string, which is
-// what the recorder does with parts that do not join. It is safe on a
-// nil kit, which composes nothing.
+// too. The kit knows the last 8 renders its requests were sent, so
+// concurrent runs off it are each recorded with their own. It is safe on
+// a nil kit, which composes nothing.
 func (k *Kit) PartsFor(ctx context.Context, req openresponses.Request) ([]agentsession.InstructionPart, []agentsession.OmittedPart) {
 	if k == nil {
 		return nil, nil
 	}
+	if run, ok := ctx.Value(runKitKey{}).(*Kit); ok && run != k {
+		if parts, omitted := run.partsOf(ctx, req); parts != nil {
+			return parts, omitted
+		}
+	}
+	return k.partsOf(ctx, req)
+}
+
+// runKitKey is the context key of the kit whose agent a run is, which
+// [Kit.childRun] and [Control.RunContext] put there.
+type runKitKey struct{}
+
+// partsOf is [Kit.PartsFor] over the kit's own compositions alone.
+func (k *Kit) partsOf(ctx context.Context, req openresponses.Request) ([]agentsession.InstructionPart, []agentsession.OmittedPart) {
 	k.mu.Lock()
 	parts := k.parts
 	var omissions [][]Omission
+	at := slices.IndexFunc(k.sent, func(s sentRender) bool { return s.text == req.Instructions })
 	switch {
 	case agentsession.JoinInstructions(parts) == req.Instructions:
 		omissions = [][]Omission{k.omitted, k.partOmitted, k.mcpOmitted, k.memOmitted}
+	case at >= 0:
+		parts, omissions = k.sent[at].parts, k.sent[at].omitted
 	case k.firstFor(req.Instructions) != nil:
 		// The configuration's own instructions, which the recorder
 		// settles at a run's start before any hook has run, are New's
@@ -3747,7 +3794,8 @@ func (k *Kit) PartsFor(ctx context.Context, req openresponses.Request) ([]agents
 	return out, omitted
 }
 
-// PartsFrom returns a parts function for a recorder several kits share:
+// PartsFrom returns a parts function for a recorder several kits share
+// and whose runs name none ([Kit.PartsFor]), as the agents of a handoff:
 // each kit is asked in turn, and the first whose [Kit.PartsFor] joins to
 // the request answers. It is how one session records a handoff between
 // two agents, or a parent and a child kit built under [WithRecorder],

@@ -1873,7 +1873,10 @@ Eleven things, all outside `agentturn.Config`:
   carry `instructions_parts` and `instructions_omitted`. `PartsFor` is
   exported and has that option's signature, so a recorder opened
   elsewhere takes it the same way, and
-  `agentkit.PartsFrom(&triage, &billing)` asks several kits in turn for
+  a recorder several kits share needs no list of them when each run's
+  context names its kit, a value of your own that `StartChild`,
+  `ContinueChild` and `Control.RunContext` set and `PartsFor` reads;
+  without one, `agentkit.PartsFrom(&triage, &billing)` asks several kits in turn for
   a recorder they share, reading each variable on every request, since
   the recorder is opened before the kits exist. By hand it is:
 

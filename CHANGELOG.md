@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   connected already, labelled `mcp:<name>`, and does not close it, so the
   kits of several agents share one connection, each with a `WithToolFilter`
   of its own. It is counted with `WithMCP`'s servers in `MCPConnectError.Index`.
+- Changed: a run is recorded with the instruction parts of the kit whose
+  agent runs, whichever kit opened the recorder: `StartChild`,
+  `ContinueChild` and `Control.RunContext` name it on the run's context,
+  and `Kit.PartsFor` asks it first. A request of a kit built
+  `WithRecorder` on another's was recorded as one string, and its memory
+  entries' trust was lost, unless `PartsFrom` had named the kit when the
+  recorder was opened.
+- Fixed: two conversations of one kit that rendered different
+  instructions at once could each be recorded as one string.
 - Changed: a kit stops offering the tools of an MCP server somebody else
   closed, `Remote.State` saying `StateClosed`, as it does its own at `Close`.
 - Changed: requires agentturn and agentturn/session v0.0.65, agenttool
