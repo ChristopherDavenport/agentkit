@@ -2006,7 +2006,7 @@ func (k *Kit) compactNext(ctx context.Context, instructions string) error {
 // conversation's transform, whose fold a fork's transcript begins with,
 // unless it was given a budget of its own; one the host started,
 // [Kit.StartChild], is a conversation with a transform of its own,
-// [Kit.foldsApart]. Either takes the budget of the nearest scope it is
+// [childScopes.start]. Either takes the budget of the nearest scope it is
 // linked under that has one, else the kit's. The kit has compaction.
 func (k *Kit) compactionOf(ctx context.Context) *compact.Transform {
 	scopes := []string{k.GrantScope(ctx)}
@@ -2020,7 +2020,11 @@ func (k *Kit) compactionOf(ctx context.Context) *compact.Transform {
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
 	at := len(scopes) - 1
-	if i := slices.IndexFunc(scopes, func(s string) bool { _, ok := k.folders.get(s); return ok }); i >= 0 {
+	if i := slices.IndexFunc(scopes, func(s string) bool {
+		_, folds := k.folders.get(s)
+		_, bounded := k.budgets.get(s)
+		return folds || bounded || k.scopes.isStarted(s)
+	}); i >= 0 {
 		at = i
 	}
 	t := k.folderLocked(scopes[at])
@@ -2048,17 +2052,6 @@ func (k *Kit) folderLocked(scope string) *compact.Transform {
 	}
 	k.folders.put(scope, t)
 	return t
-}
-
-// foldsApart gives the conversation of ctx, a child the host started, a
-// transform of its own rather than its parent's.
-func (k *Kit) foldsApart(ctx context.Context) {
-	if k.newCompact == nil {
-		return
-	}
-	k.cmu.Lock()
-	defer k.cmu.Unlock()
-	k.folderLocked(k.GrantScope(ctx))
 }
 
 // SetCompactionBudget changes the budget of the kit's compaction, the
@@ -2135,9 +2128,7 @@ func (k *Kit) ClearCompactionBudgetFor(scope string) error {
 	k.folders.delete(scope)
 	for _, sc := range under {
 		// One that folded under scope's budget starts from the options'.
-		if _, ok := k.folders.get(sc); ok {
-			k.folders.put(sc, k.newCompact())
-		}
+		k.folders.delete(sc)
 	}
 	return nil
 }
@@ -2928,7 +2919,11 @@ var ErrNoChildRecorder = errors.New("agentkit: no recorder writes the conversati
 // journal, and a grant scope of the child's own, linked to the
 // conversation's for [Kit.RevokeSkillGrants], as a child [WithChildAgent]
 // runs has, with an engine or without: each child is a conversation of the
-// kit, with its own fold, held instructions and loaded tools. A later pass continues the child
+// kit, with its own fold, held instructions and loaded tools. A kit without
+// an engine ends no grant: what another's engine was granted under the
+// child's scope ([Kit.GrantScope] of the context) is ended by whoever
+// started the child, with [agentpolicy.Engine.RevokeScope] on that engine.
+// A later pass continues the child
 // with [Kit.ContinueChild]. The kit that calls it may be another than
 // the one the conversation's agent runs under, a pass's kit built
 // [WithRecorder] the conversation's recorder.
@@ -2949,7 +2944,7 @@ func (k *Kit) StartChild(ctx context.Context, spawnID string) (context.Context, 
 		return ctx, fmt.Errorf("agentkit: starting child %s: %w", spawnID, err)
 	}
 	cctx = k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false)
-	k.foldsApart(cctx)
+	k.scopes.start(k.GrantScope(cctx))
 	return cctx, nil
 }
 
@@ -2970,7 +2965,7 @@ func (k *Kit) ContinueChild(ctx context.Context, spawnID string) (context.Contex
 		return ctx, fmt.Errorf("agentkit: continuing child %s: %w", spawnID, err)
 	}
 	cctx = k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false)
-	k.foldsApart(cctx)
+	k.scopes.start(k.GrantScope(cctx))
 	return cctx, nil
 }
 

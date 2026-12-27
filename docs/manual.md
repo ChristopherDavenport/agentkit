@@ -1420,15 +1420,16 @@ var all *int                // Kit.SetCompactionBudget(n)
 // a child under a scope of its own (the kit keeps the same links
 // unexported).
 parents := map[string]string{} // under the same lock
+started := map[string]bool{}   // the scopes StartChild and ContinueChild made
 parentOf := func(scope string) (string, bool) { p, ok := parents[scope]; return p, ok }
 transformOf := func(ctx context.Context) *compact.Transform {
 	// The nearest transform and the nearest budget, from the scope up the
-	// scopes a child's is linked under. A child the host starts is given a
-	// transform when its context is made; one that is a call of its
-	// conversation, a fork among them, folds through its conversation's.
+	// scopes a child's is linked under. A child the host starts has one of
+	// its own, built here when folders has let it go; one that is a call of
+	// its conversation, a fork among them, folds through its conversation's.
 	at, budget := "", all
 	for scope, ok := scopeOf(ctx), true; ok; scope, ok = parentOf(scope) {
-		if _, has := folders[at]; !has {
+		if _, has := folders[at]; !has && !started[at] {
 			at = scope
 		}
 		if n, own := budgets[scope]; own && budget == all {

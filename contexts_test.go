@@ -152,3 +152,44 @@ func TestAContextsBudgetAndCompactAreItsOwn(t *testing.T) {
 		t.Errorf("the person's conversation folded %d times, want the one asked for", got)
 	}
 }
+
+// A context the kit has not heard of for so long that it dropped its fold
+// goes on with one of its own, not its parent's: what is asked of the
+// parent folds no request of the child's.
+func TestAContextPushedOutStillFoldsOnItsOwn(t *testing.T) {
+	sessions := agentsession.NewMemoryStore()
+	kit := supportKit(t, agentkit.WithSession(sessions, agentsession.Header{}),
+		agentkit.WithCompaction(1_000_000, compact.WithKeepLast(1), compact.WithMinFold(0)))
+	person := agentturn.New(kit.Config())
+	defer kit.Attach(person)()
+	ctl, err := kit.Control(person)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, ctx, id := startedChild(t, kit)
+	ask := func() {
+		if _, err := child.Prompt(ctx, openresponses.UserText("hi")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask()
+	ask()
+	for i := range 1024 {
+		if err := kit.SetCompactionBudgetFor(fmt.Sprint("other-", i), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	promptCtl(t, ctl, "a")
+	promptCtl(t, ctl, "b")
+	if err := ctl.Compact(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	ask()
+	if got := recordedFolds(t, sessions, id); got != 0 {
+		t.Errorf("the child folded %d times for what was asked of its parent", got)
+	}
+	promptCtl(t, ctl, "c")
+	if got := recordedFolds(t, sessions, kit.SessionID()); got != 1 {
+		t.Errorf("the parent folded %d times, want the one asked for", got)
+	}
+}
