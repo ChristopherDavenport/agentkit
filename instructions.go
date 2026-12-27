@@ -361,14 +361,18 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 	}
 	opts := s.memRender
 	scopes := s.renderScopes()
-	parts, man, err := agentmemory.RenderParts(ctx, s.memStore, scopes, opts...)
+	store, err := s.memorySnapshot(ctx)
+	if err != nil {
+		return nil, man, nil, false, err
+	}
+	parts, man, err := agentmemory.RenderParts(ctx, store, scopes, opts...)
 	if err != nil {
 		return nil, man, nil, false, fmt.Errorf("agentkit: rendering memory: %w", err)
 	}
 	if limit > 0 && int64(len(agentmemory.JoinParts(parts))) > limit {
 		bounded := append(append([]agentmemory.RenderOption(nil), opts...),
 			agentmemory.WithMaxTotalBytes(int(limit)))
-		bp, bm, err := agentmemory.RenderParts(ctx, s.memStore, scopes, bounded...)
+		bp, bm, err := agentmemory.RenderParts(ctx, store, scopes, bounded...)
 		switch {
 		case errors.Is(err, agentmemory.ErrBudget):
 			// The share is under the block's floor. The unbounded
@@ -405,7 +409,7 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 		group = append(group, Part{ID: PartMemoryUsage, Text: usage, Source: SourceMemory, Trust: &agentsession.Trust{}})
 	}
 
-	sizes := omittedSizes(ctx, s.memStore, man.Omitted, s.memRender)
+	sizes := omittedSizes(ctx, store, man.Omitted, s.memRender)
 	omitted = make([]Omission, 0, len(man.Omitted))
 	for _, e := range man.Omitted {
 		if e.Reason == agentmemory.OmitIndex {

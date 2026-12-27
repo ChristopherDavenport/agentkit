@@ -343,7 +343,7 @@ func (k *Kit) sendHeldChild(ctx context.Context, req *openresponses.Request, c *
 	c.last, c.lastOmitted, c.dropped = p.sent, p.childOm, memory && dropped
 	if memory {
 		if id := agentturn.RunIDFromContext(ctx); id != "" {
-			k.rendered.put(id, memoryRender{man: view, dropped: dropped})
+			k.rendered.put(id, memoryRender{man: view, dropped: dropped, own: map[string]ownWrite{}})
 		}
 	}
 	k.mu.Unlock()
@@ -495,6 +495,9 @@ func (k *Kit) seedFork(ctx context.Context, rec *session.Recorder, callID string
 // conversation's memory writes are based on what the message said, so a
 // save of an entry it told is not a lost update. It returns nothing
 // under [RefreshEachCall], or for a kit without memory.
+//
+// Over [WithMemoryServer], in every mode, it also tells a conversation once
+// when the server does not answer and its memory is the last known.
 func (k *Kit) MemoryNote(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
 	if k == nil || k.note == nil {
 		return nil, nil

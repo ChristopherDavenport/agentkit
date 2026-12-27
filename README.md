@@ -372,6 +372,11 @@ keeps each user's OAuth grant across restarts with
 `mcpclient.StoreTokens`, keyed by the server and that user
 (`WithMCPTransport` shows the wiring).
 
+`WithMemoryServer` takes the memory from an MCP server, agentmemory's, in
+place of a store: the same block and tools over the scopes the host names,
+for an agent whose memory another process holds or several share. One
+transport is one kit's, so each agent has its own connection.
+
 `WithChildAgent` is the in-process one, and it exists for a different
 reason than a seam: it binds the child's observer and run context to
 the session recorder, which only the kit has, because only the kit

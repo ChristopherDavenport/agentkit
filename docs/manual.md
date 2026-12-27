@@ -34,12 +34,12 @@ and no fold is recorded.
 | `Model`, `ModelName` | `WithModel` | assign them; the kit builds no adapter, so a model that is an `openresponses.ClientAdapter` over a provider's own API is the product's `client.AsAdapter(openresponses.WithIssuer(name))`, which leaves out an item another issuer stamped that the loop keeps (`Config.Model`'s doc; openresponses v0.0.24) |
 | `Request`, `RequestExtra`, `Reasoning`, `Text`, `MaxTurns`, `Filter` | `WithRequest`, `WithRequestExtra`, `WithReasoning`, `WithText`, `WithMaxTurns`, `WithFilter` | assign them; the kit copies them through and owns no member of any |
 | `Retry`, `ToolExecution`, `MaxParallelTools` | `WithRetry`, `WithToolExecution`, `WithMaxParallelTools` | assign them; the kit contests none of them and reads none of them |
-| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
+| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryServer`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
-| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
-| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` — see below |
-| `BeforeModelCall` | `WithMemory`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
-| `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
+| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryServer`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
+| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithMemoryServer`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` or over a [memory server](#a-store-an-mcp-server-holds-withmemoryserver) — see below |
+| `BeforeModelCall` | `WithMemory`, `WithMemoryServer`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
+| `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithMemoryServer`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
@@ -1820,6 +1820,78 @@ recorded in no session of its own holds apart from its parent (the
 childCfg.BeforeTurn = agentturn.ChainBeforeTurn(markRun, childCfg.BeforeTurn, kit.MemoryNote)
 ```
 
+## A store an MCP server holds: `WithMemoryServer`
+
+`WithMemoryServer(transport, scopes, opts...)` sets no field that
+`WithMemory` does not. Four things take the store's place, and a product
+writes each with exported names; `TestAServedMemoryByHand` does.
+
+The dial asks for the write records and sends each call's `CallMeta`:
+
+```go
+remote, err := mcpclient.Connect(ctx, transport, append(opts,
+	mcpclient.WithRecords(agentmemory.WriteNS), // no other namespace of the server's
+	mcpclient.WithClientSetup(func(c *mcp.Client) error {
+		c.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/call" {
+					meta := maps.Clone(req.GetParams().GetMeta()) // or a new one for nil
+					meta[agentmemory.CallMetaKey] = agentmemory.CallMetaFrom(ctx)
+					req.GetParams().SetMeta(meta)
+				}
+				return next(ctx, method, req)
+			}
+		})
+		return nil
+	}))...)
+```
+
+What is rendered is a store of each turn's snapshot, `last` in place of
+`store` in the blocks above, so the block is the same bytes:
+
+```go
+res, err := remote.Session().ReadResource(ctx, &mcp.ReadResourceParams{URI: agentmemory.SnapshotURI}) // under a time limit
+var snap agentmemory.Snapshot // decoded from the one content
+next := agentmemory.NewMemStore(agentmemory.WithMaxEntryBytes(snap.MaxEntryBytes))
+for _, e := range entriesOfTheScopesTaken(snap) { // e.Scope being the scope it stands in
+	if _, err := next.Put(ctx, e, agentmemory.IfHash("")); err != nil {
+		return err // no part of it is used
+	}
+}
+last = next
+```
+
+The put is the check: a name, a size or metadata no store takes, or a name
+given twice, refuses the whole snapshot. The scopes are the host's, and one
+the server does not serve, or serves with less access than the host takes, is
+refused with it. When a read fails after the first, `last` stays, the host is
+told, and `kit.MemoryNote`, in every refresh mode, returns one user message
+saying so, `agentturn.WithProvenance` over it, once for each conversation and
+each time it begins. A remote whose `State` is not `mcpclient.StateLive` is
+asked to `Refresh` before the read, which starts the server again under
+`mcpclient.WithReconnect`.
+
+The tools are `agentmemory.Tools(last, writable, memToolOpts...)` for their
+names, descriptions and schemas, over the scopes the agent has, with
+`agentmemory.WithRead()` and `agentmemory.WithInsert` of each archive. Each is
+an `agenttool.NewFunc` of those whose function runs the remote's tool of the
+name, with that tool's `AnnotationsOf`, `FlowOf` and `ReplayOf`. The scopes a
+call leaves out are written into its arguments, `scope` for the only one and
+`scopes` for all a search reaches, since the server's default is its own, and
+a call naming one that is not in the schema is refused. The write record is
+decoded into the result's `Details` as the `agentmemory.WriteRecord` it is in
+process.
+
+A write takes no turn: it runs under its call's render, found as in process,
+with
+
+```go
+ctx = agentmemory.WithCallMeta(ctx, agentmemory.CallMeta{
+	Session: agentmemory.SessionFrom(ctx),
+	Base:    shown, // for a save or a forget: the entry's hash in the manifest, or as this run's last write since left it; "" when not shown
+})
+```
+
 ## One agent of several: `WithDefinition`
 
 `WithDefinition` sets no field: it takes from the other options what the
@@ -1843,6 +1915,8 @@ fewer options:
   over those scopes are left out, and so are those with which a tool's
   schema, `Parameters()`, lists a scope not named: agentmemory holds every
   call to that list.
+- `WithMemoryServer`: the same, since its tools are built over those scopes
+  too. A definition with no memory does not connect to it.
 - `WithDeferredMCP`: the servers named, and those a tool named is of.
 - `ToolProvider`: a filter ahead of `WithToolFilter`'s that keeps the tools
   named and those of a server named; a tool named as a server's,

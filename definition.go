@@ -174,8 +174,9 @@ func toolOf(server, name string) bool {
 // WithReadScopes or WithScopeIndex of it, is passed over whole, so a host
 // gives one option a scope. New fails if the tools take another all the same.
 //
-// A server [WithMCP] or [WithMCPTransport] names is dialed whether or not d
-// has it. One that several agents share is given with [WithMCPRemote].
+// [WithMemoryServer]'s scopes are chosen among as a store's are, and its server
+// is dialed only when d has any memory. A server [WithMCP] or
+// [WithMCPTransport] names is dialed whether or not d has it. One that several agents share is given with [WithMCPRemote].
 //
 // New refuses a server d names, or names a tool of, whose tools are prefixed
 // with another name than the server's, "mcp__" apart, since [Definition.Within]
@@ -362,30 +363,14 @@ func (s *settings) defineMemory() error {
 
 // holdsMemory is the error of the tools that take a scope the agent does
 // not have, or write one it only reads; without a definition there is none.
-// The scopes are the ones the tool's schema lists, which agentmemory's tools
-// hold each call to. A tool that lists none is one the kit cannot vouch for.
 func (d *Definition) holdsMemory(tools []agenttool.Tool) error {
 	if d == nil {
 		return nil
 	}
 	for _, t := range tools {
-		type scopes struct {
-			Enum []agentmemory.Scope `json:"enum"`
-		}
-		var schema struct {
-			Properties struct {
-				Scope  scopes `json:"scope"`
-				Scopes struct {
-					Items scopes `json:"items"`
-				} `json:"scopes"`
-			} `json:"properties"`
-		}
-		if err := json.Unmarshal(t.Parameters(), &schema); err != nil {
-			return fmt.Errorf("agentkit: WithDefinition: reading the scopes of %s: %w", t.Name(), err)
-		}
-		takes := slices.Concat(schema.Properties.Scope.Enum, schema.Properties.Scopes.Items.Enum)
-		if len(takes) == 0 {
-			return fmt.Errorf("agentkit: WithDefinition: %s lists no memory scopes, so what it reaches is not known", t.Name())
+		takes, err := scopesOf(t)
+		if err != nil {
+			return fmt.Errorf("agentkit: WithDefinition: %w", err)
 		}
 		for _, sc := range takes {
 			if !d.writes(sc) && (memoryWrites[t.Name()] || !slices.Contains(d.MemoryRead, sc)) {
@@ -394,6 +379,31 @@ func (d *Definition) holdsMemory(tools []agenttool.Tool) error {
 		}
 	}
 	return nil
+}
+
+// scopesOf are the scopes a memory tool's schema lists, which agentmemory's
+// tools hold each call to. A tool that lists none is one the kit cannot vouch
+// for.
+func scopesOf(t agenttool.Tool) ([]agentmemory.Scope, error) {
+	type scopes struct {
+		Enum []agentmemory.Scope `json:"enum"`
+	}
+	var schema struct {
+		Properties struct {
+			Scope  scopes `json:"scope"`
+			Scopes struct {
+				Items scopes `json:"items"`
+			} `json:"scopes"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(t.Parameters(), &schema); err != nil {
+		return nil, fmt.Errorf("reading the scopes of %s: %w", t.Name(), err)
+	}
+	takes := slices.Concat(schema.Properties.Scope.Enum, schema.Properties.Scopes.Items.Enum)
+	if len(takes) == 0 {
+		return nil, fmt.Errorf("%s lists no memory scopes, so what it reaches is not known", t.Name())
+	}
+	return takes, nil
 }
 
 func (s *settings) defineServers() error {

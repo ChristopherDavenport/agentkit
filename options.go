@@ -104,6 +104,8 @@ type settings struct {
 	memArchiveRead []agentmemory.Scope
 	memRender      []agentmemory.RenderOption
 	memTools       []agentmemory.ToolOption
+	// memStale is WithMemoryStale's function.
+	memStale func(error)
 
 	// search is WithSessionSearch, with its options.
 	search     bool

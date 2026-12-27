@@ -286,6 +286,8 @@ type Kit struct {
 	// see memoryTools.
 	memReader  string
 	readOnDrop bool
+	// memServed is WithMemoryServer's store, nil without.
+	memServed *servedMemory
 	// rendered is each run's last render, keyed by the run's ID, which is
 	// what a memory write is based on for a call in that run: the block its
 	// model composed from, not whichever run rendered last. saveBase is
@@ -380,6 +382,10 @@ type Kit struct {
 type memoryRender struct {
 	man     agentmemory.Manifest
 	dropped bool
+	// own is what the run's writes through a memory server left the entries
+	// as since the render, by part ID, guarded by mu and shared by every copy
+	// of the render; nil for one no run made.
+	own map[string]ownWrite
 }
 
 // recordedManifest is a manifest the kit wrote to a session, or found in
@@ -525,6 +531,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 	// The servers first: their instructions are parts of the
 	// instructions assemble composes.
 	if err := k.dial(ctx, &s); err != nil {
+		return fail(err)
+	}
+	if err := k.dialMemory(ctx, &s); err != nil {
 		return fail(err)
 	}
 	if err := k.assemble(ctx, &s); err != nil {
@@ -1485,6 +1494,11 @@ func (k *Kit) memoryTools(s *settings) ([]agenttool.Tool, error) {
 			k.readOnDrop = true
 		}
 	}
+	if k.memServed != nil {
+		if tools, err = k.memServed.tools(tools); err != nil {
+			return nil, err
+		}
+	}
 	for i, t := range tools {
 		if memoryWrites[t.Name()] {
 			tools[i] = k.writeAsRendered(t)
@@ -1640,6 +1654,9 @@ func (k *Kit) writeAsRendered(t agenttool.Tool) agenttool.Tool {
 			// No render: not another conversation's, whose drop would
 			// refuse this write and whose hashes are not this model's.
 			r.man = agentmemory.Manifest{}
+		}
+		if k.memServed != nil {
+			return k.writeServed(ctx, t, call, r)
 		}
 		select {
 		case k.writeTurn <- struct{}{}:
@@ -1927,6 +1944,19 @@ func (k *Kit) buildHooks(s *settings) {
 		k.heldChild = func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender {
 			return k.heldFor(ctx, s, c, req, func(p *pinnedRender) []Part { return k.childCarried(c, base, p.carried) })
 		}
+	}
+	if k.memServed != nil {
+		changed := k.note
+		k.note = func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
+			items, err := k.staleNote(ctx, s)
+			if err != nil || changed == nil {
+				return items, err
+			}
+			more, err := changed(ctx, info)
+			return append(items, more...), err
+		}
+	}
+	if k.note != nil {
 		turn = append(turn, k.MemoryNote)
 	}
 	turn = append(turn, s.beforeTurn...)
@@ -2327,7 +2357,7 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 				k.convDropped.put(conv, r.dropped)
 			}
 			if id := agentturn.RunIDFromContext(ctx); id != "" {
-				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped})
+				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped, own: map[string]ownWrite{}})
 			}
 		}
 		req.Instructions = k.keepSent()
@@ -2406,7 +2436,7 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 			k.convDropped.put(conv, dropped)
 		}
 		if run != "" {
-			k.rendered.put(run, memoryRender{man: view, dropped: dropped})
+			k.rendered.put(run, memoryRender{man: view, dropped: dropped, own: map[string]ownWrite{}})
 		}
 	}
 	text := k.keepSent()
@@ -4566,6 +4596,9 @@ func (k *Kit) Close() error {
 	k.mcpMu.Lock()
 	added := k.added
 	remotes := slices.DeleteFunc(k.remotes, func(r *mcpclient.Remote) bool { return slices.Contains(k.borrowed, r) })
+	if k.memServed != nil && k.memServed.remote != nil {
+		remotes = append(remotes, k.memServed.remote)
+	}
 	k.added, k.remotes, k.remoteLabels = nil, nil, nil
 	// The deferred servers' are closed as New's are, ahead of them in the
 	// list and so after them in the errors.
