@@ -46,7 +46,7 @@ and no fold is recorded.
 | `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; each conversation folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)`, at its own budget (`Kit.SetCompactionBudgetFor`) or the kit-wide one — see below |
 | `Tasks`, `KeepTasksOnAbort`, `FrameLateResult` | `WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame` | assign them; the kit copies them through (experimental, agenttool RFC 0002) |
 | `RedeliverLate` | `WithTasks` with a session | `rec.Redeliver`, so a late result queued without a run is recorded first; without a session the kit leaves it nil, and the agent queues it with `Agent.Redeliver` |
-| `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
+| `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`, whether the verdict allowed it or held it beside a call that is asked about; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
 | `PresentRequest` | `WithPresentRequest` (and `WithSession`, `WithResumedSession`, `WithRecorder`, `ContextWithRecorder` for the recorder) | `agentturn.ChainPresentRequest(func(ctx, req) { if rec := recorderFor(ctx); rec != nil { rec.PresentRequest(ctx, req) } }, yours...)`, where `recorderFor` is `agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`: the hook of the recorder of the conversation the request is for goes first, so it puts that conversation's recorded presentations back on the request, and then the product's, which sees the request with them; set always, whether or not tasks or events are on and whether or not the kit has a recorder of its own, since a kit serving conversations through `ContextWithRecorder` has none; with no recorder on the context or the kit it does nothing |
 | `OnWatchError` | — | the kit never sets it: watched sources are the product's, started with `agent.Watch`, so the product assigns it (experimental, agenttool RFC 0002) |
 | `AskTaskQuestions`, `TaskQuestionPoll` | — | the kit never sets them: the product assigns them (experimental, agenttool RFC 0002) |
@@ -1863,12 +1863,15 @@ last = next
 ```
 
 The put is the check: an entry with a name, a size or metadata no store takes
-is left out, and with any left out the usage paragraph ends with their count.
+is left out, and with any left out the usage paragraph ends with their count,
+which a held conversation's `kit.MemoryNote` corrects when it changes. A save or
+a forget of an entry left out is refused before the server is asked, since the
+model was not shown what it would destroy.
 The scopes are the host's. A snapshot that lacks one, or serves it with less
 access than the host takes, that gives an entry another `Scope` than the one
 it stands in or a name twice, or that states no `MaxEntryBytes`, is an error,
 and no part of it is used. When a read fails after the first, `last` stays, the host is
-told, and `kit.MemoryNote`, in every refresh mode, returns one user message
+told, as it is when a read works again, and `kit.MemoryNote`, in every refresh mode, returns one user message
 saying so, `agentturn.WithProvenance` over it, once for each conversation and
 each time it begins. A remote whose `State` is not `mcpclient.StateLive` is
 asked to `Refresh` before the read, which starts the server again under

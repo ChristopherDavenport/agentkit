@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/ChristopherDavenport/agentkit"
 	"github.com/ChristopherDavenport/agentmemory"
+	"github.com/ChristopherDavenport/agentmemory/filestore"
 	"github.com/ChristopherDavenport/agentmemory/server"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
@@ -484,6 +487,65 @@ func TestABadEntryIsLeftOut(t *testing.T) {
 	}
 }
 
+// What is left out is not saved over or forgotten unseen: the call is refused
+// and says that a person must look. Once it is as a store takes it, a held block
+// is corrected by a note, once, and the host hears that nothing is wrong.
+func TestALeftOutEntryIsKeptUntilAPersonLooked(t *testing.T) {
+	for _, mode := range []agentkit.Refresh{agentkit.RefreshEachCall(), agentkit.RefreshNever()} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			dir := t.TempDir()
+			store, err := filestore.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.Put(t.Context(), agentmemory.Entry{Scope: "user", Name: "tea", Content: "likes tea"}); err != nil {
+				t.Fatal(err)
+			}
+			byHand := filepath.Join(dir, "user", "plans.md")
+			long := strings.Repeat("a plan. ", 1000)
+			writeFile(t, byHand, long)
+			search := callTurn(agentmemory.SearchTool, `{"query":"tea"}`)
+			var faults []error
+			model := &scriptModel{turns: []func(*openresponses.Emitter) error{
+				callTurnID("c1", agentmemory.SaveTool, `{"name":"plans","content":"mine"}`),
+				callTurnID("c2", agentmemory.ForgetTool, `{"name":"plans"}`),
+				func(e *openresponses.Emitter) error {
+					if data, err := os.ReadFile(byHand); err != nil || string(data) != long {
+						t.Errorf("the entry a person wrote is %d bytes, %v, want it as it was", len(data), err)
+					}
+					writeFile(t, byHand, "a plan.")
+					return search(e)
+				},
+				search,
+			}}
+			got := memoryRun(t, model, agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryFault(func(err error) { faults = append(faults, err) }),
+				agentkit.WithMemoryServer(serveMemory(t, store), []agentmemory.Scope{"user"}))
+			refused := 0
+			for _, it := range model.requests()[4].Input {
+				if o, ok := it.(*openresponses.FunctionCallOutput); ok && strings.Contains(o.Output.String(), "a person must look at that entry first") {
+					refused++
+				}
+			}
+			if refused != 2 {
+				t.Errorf("%d of the two writes were refused for a person to look", refused)
+			}
+			if len(faults) != 2 || !strings.Contains(fmt.Sprint(faults[0]), "user/plans") || faults[1] != nil {
+				t.Errorf("the host was told %v, want the entry and then nil", faults)
+			}
+			last := got.instructions[4]
+			if mode == agentkit.RefreshEachCall() {
+				if len(got.notes) != 0 || strings.Contains(last, "left out, since") || !strings.Contains(last, "a plan.") {
+					t.Errorf("notes %q and the instructions:\n%s", got.notes, last)
+				}
+				return
+			}
+			if last != got.instructions[0] || len(got.notes) != 1 || !strings.Contains(got.notes[0], "New: plans") || strings.Count(got.notes[0], "No entry is left out") != 1 {
+				t.Errorf("notes = %q, want one that takes the count back", got.notes)
+			}
+		})
+	}
+}
+
 // What a served tool says of its flow is what the local one says, and one that
 // says nothing is not made to say it reads and sends nothing.
 func TestAServedToolsFlowIsTheLocalOnes(t *testing.T) {
@@ -608,12 +670,12 @@ func TestAMemoryServerThatStopsAnswering(t *testing.T) {
 						return search(e)
 					}
 				}
-				hears := 0
+				var hears []bool // whether each word was of a fault
 				got := memoryRun(t, &scriptModel{turns: []func(*openresponses.Emitter) error{stopped(true), search, stopped(false), stopped(true), search}},
-					agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryFault(func(err error) { hears++ }),
+					agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryFault(func(err error) { hears = append(hears, err != nil) }),
 					agentkit.WithMemoryServer(o.serve(t), nil), agentkit.WithMemoryReadScopes("user"))
-				if hears != 2 || len(got.notes) != 2 {
-					t.Errorf("the host heard %d times and the model %q, want each once for each of the two times", hears, got.notes)
+				if !slices.Equal(hears, []bool{true, false, true}) || len(got.notes) != 2 {
+					t.Errorf("the host heard %v and the model %q, want each once for each of the two times, and the host of the end between", hears, got.notes)
 				}
 				if len(got.instructions) != 6 {
 					t.Fatalf("%d requests, want the run to its end", len(got.instructions))

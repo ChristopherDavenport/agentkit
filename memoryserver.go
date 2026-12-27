@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,7 +43,8 @@ import (
 // The entries come from [agentmemory.SnapshotURI], read again wherever the kit
 // reads a store again, and are held to what a store takes. An entry whose name,
 // size or form no store would take, one a person edited past the limit among
-// them, is left out of the block, which says how many are. A snapshot whose
+// them, is left out of the block, which says how many are, and is not saved
+// over or forgotten: a person must look at it. A snapshot whose
 // scopes are at fault, with an entry of another scope or two of one name, is
 // refused whole. When a later read fails, or takes longer than a few seconds,
 // the agent goes on with the last good one, and is told once, by
@@ -62,10 +65,10 @@ func WithMemoryServer(t sdk.Transport, scopes []agentmemory.Scope, opts ...mcpcl
 }
 
 // WithMemoryFault has fn called with what is wrong with what
-// [WithMemoryServer]'s server gives: that it could not be read, so the agents
-// go on with what it last gave, once for each time that begins, and which
-// entries are left out of the memory and why, once for each change of which
-// they are. It is called on New's goroutine or a run's.
+// [WithMemoryServer]'s server gives, each time that changes: that it cannot be
+// read, so the agents go on with what it last gave, or which entries are left
+// out of the memory and why; and nil once nothing is. It is called on New's
+// goroutine or a run's.
 func WithMemoryFault(fn func(error)) Option {
 	return func(s *settings) { s.memFault = fn }
 }
@@ -102,12 +105,28 @@ type memorySnapshot struct {
 	why  error
 }
 
-// leftOut is what the model is told of the entries left out: how many.
-func (m *memorySnapshot) leftOut() string {
-	if len(m.left) == 1 {
+// leftOutText is what the model is told of n entries left out: how many.
+func leftOutText(n int) string {
+	switch n {
+	case 0:
+		return "No entry is left out as one a memory store would not take any more."
+	case 1:
 		return "1 entry is left out, since a memory store would not take it as it stands."
 	}
-	return fmt.Sprintf("%d entries are left out, since a memory store would not take them as they stand.", len(m.left))
+	return fmt.Sprintf("%d entries are left out, since a memory store would not take them as they stand.", n)
+}
+
+var leftOutCount = regexp.MustCompile(`(\d+) entr(?:y is|ies are) left out, since a memory store`)
+
+// leftOutIn is how many entries parts say are left out.
+func leftOutIn(parts []Part) int {
+	for _, p := range parts {
+		if m := leftOutCount.FindStringSubmatch(p.Text); p.ID == PartMemoryUsage && m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+	}
+	return 0
 }
 
 func (m *servedMemory) errorf(format string, args ...any) error {
@@ -184,21 +203,17 @@ func (s *settings) readMemory(ctx context.Context) (agentmemory.Store, error) {
 		return nil, err
 	}
 	m.mu.Lock()
-	fault := err
-	switch {
-	case err == nil:
-		if last == nil || !maps.Equal(m.last.left, snap.left) {
-			fault = snap.why
-		}
-		m.last = snap
-	case m.stale:
-		fault = nil
-	default:
+	fault, changed := err, (err != nil) != m.stale
+	if err != nil && changed {
 		m.outages++
+	}
+	if err == nil {
+		fault, changed = snap.why, changed || m.last == nil && snap.why != nil || m.last != nil && !maps.Equal(m.last.left, snap.left)
+		m.last = snap
 	}
 	m.turn, m.stale, last = turn, err != nil, m.last
 	m.mu.Unlock()
-	if fault != nil && s.memFault != nil {
+	if changed && s.memFault != nil {
 		s.memFault(fault)
 	}
 	return last, nil
@@ -380,6 +395,9 @@ func (k *Kit) writeServed(ctx context.Context, t agenttool.Tool, call agenttool.
 			Name string `json:"name"`
 		}
 		_ = json.Unmarshal(call.Args, &a) // the server refuses what does not parse
+		if k.leavesOut(agentmemory.PartID(scopes[0], a.Name)) {
+			return agenttool.Result{}, fmt.Errorf("%s/%s exists, and is left out of what you are shown because a memory store would not take it as it stands; this would destroy what it holds unseen, so nothing was done: a person must look at that entry first", scopes[0], a.Name)
+		}
 		k.mu.Lock()
 		meta.Base = r.shown(scopes[0], a.Name, t.Name() == agentmemory.ForgetTool)
 		k.mu.Unlock()
@@ -421,15 +439,15 @@ func (r memoryRender) shown(scope agentmemory.Scope, name string, index bool) st
 	return ""
 }
 
-// leftOut is the memory server's last snapshot, for what it leaves out, nil
-// without a server.
-func (k *Kit) leftOut() *memorySnapshot {
+// leavesOut reports whether the memory server's last snapshot left out the
+// entry with the part ID id.
+func (k *Kit) leavesOut(id string) bool {
 	if k.memServed == nil {
-		return nil
+		return false
 	}
 	k.memServed.mu.Lock()
 	defer k.memServed.mu.Unlock()
-	return k.memServed.last
+	return k.memServed.last.left[id]
 }
 
 // staleNote tells the conversation on ctx, once each time, that the memory

@@ -359,7 +359,7 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 		return nil, man, nil, false, err
 	}
 	if served, ok := store.(*memorySnapshot); ok && len(served.left) > 0 {
-		usage += " " + served.leftOut()
+		usage += " " + leftOutText(len(served.left))
 	}
 	if limit > 0 {
 		if limit -= int64(len(Separator) + len(usage)); limit <= 0 {
