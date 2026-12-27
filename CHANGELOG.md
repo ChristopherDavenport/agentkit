@@ -3,6 +3,12 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Changed: requires agentturn and agentturn/session v0.0.65, agenttool
+  and agenttool/mcpclient v0.0.50, agentsession v0.0.48 and
+  openresponses v0.0.27.
+
 ## v0.0.33 - 2026-12-20
 
 - Added: `MCPConnectError{Index, Label, Err}`, the error `New` (and
