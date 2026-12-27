@@ -431,24 +431,21 @@ func TestAChildAgentIsHandedItsOwnPresentations(t *testing.T) {
 	}
 }
 
-// A fold sends the event the host's frame, which the kit hands the
-// compaction: a transform called outside the loop frames events as the
+// A fold's request holds the event and offers the host's frame for it, which
+// the kit hands the compaction: a transform called outside the loop frames events as the
 // requests do, both folding locally and through a compactor.
 func TestACompactionFramesEventsWithTheHostsFrame(t *testing.T) {
 	event := agenttool.EventItem(agenttool.EventOccurrence{ID: "e1", Name: "file.changed", Data: json.RawMessage(`{}`)})
 	tr := agentturn.Transcript{
 		openresponses.UserText("one"), event, openresponses.UserText("two"), openresponses.UserText("three"),
 	}
-	hasFrame := func(items openresponses.Items) bool {
-		for _, it := range items {
-			if textOf(it) == "CUSTOM-EVENT file.changed" {
-				return true
-			}
-			if it.ItemType() == agenttool.EventItemType {
-				return false
-			}
+	hasFrame := func(input openresponses.Items, extra map[string]any) bool {
+		offers, err := openresponses.RequestOffers(openresponses.Request{Extra: extra})
+		if err != nil {
+			t.Fatal(err)
 		}
-		return false
+		return len(input) > 1 && input[1].ItemType() == agenttool.EventItemType && len(offers) == 1 &&
+			slices.Equal(offers[0].Of, []int{1}) && len(offers[0].Items) == 1 && textOf(offers[0].Items[0]) == "CUSTOM-EVENT file.changed"
 	}
 
 	t.Run("local", func(t *testing.T) {
@@ -467,8 +464,8 @@ func TestACompactionFramesEventsWithTheHostsFrame(t *testing.T) {
 			t.Fatal(err)
 		}
 		reqs := summary.requests()
-		if len(reqs) != 1 || !hasFrame(reqs[0].Input) {
-			t.Fatalf("the summary model was sent %d requests; the first's input %s lacks the host's frame", len(reqs), asJSON(t, reqs))
+		if len(reqs) != 1 || !hasFrame(reqs[0].Input, reqs[0].Extra) {
+			t.Fatalf("the summary model was sent %d requests; %s, want the event with the host's frame offered for it", len(reqs), asJSON(t, reqs))
 		}
 	})
 
@@ -488,8 +485,8 @@ func TestACompactionFramesEventsWithTheHostsFrame(t *testing.T) {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if len(c.reqs) != 1 || !hasFrame(c.reqs[0].Input) {
-			t.Fatalf("the compactor was sent %s, want the host's frame in the event's place", asJSON(t, c.reqs))
+		if len(c.reqs) != 1 || !hasFrame(c.reqs[0].Input, c.reqs[0].Extra) {
+			t.Fatalf("the compactor was sent %s, want the event with the host's frame offered for it", asJSON(t, c.reqs))
 		}
 	})
 }
