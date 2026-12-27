@@ -88,8 +88,8 @@ type Definition struct {
 //   - Tools: those maker has, or that are a tool of a server maker has,
 //     "mcp__<server>__<tool>". A name that two servers could have made, one
 //     with "__" or a "_" at an end in either half, is let through by no server.
-//     A server's name and the prefix of its tools must be the same, "mcp__"
-//     apart, or Within cannot tell whose a tool is.
+//     It is the server's of that name: [New] refuses one whose tools have
+//     another prefix, and takes such a tool from no other source.
 //   - Servers: those maker has. A maker with single tools of a server does
 //     not have the server, whose name would bring the rest.
 //   - Skills: those maker has, by name. [AllSkills] in maker lets each name
@@ -176,6 +176,14 @@ func toolOf(server, name string) bool {
 //
 // A server [WithMCP] or [WithMCPTransport] names is dialed whether or not d
 // has it. One that several agents share is given with [WithMCPRemote].
+//
+// New refuses a server d names, or names a tool of, whose tools are prefixed
+// with another name than the server's, "mcp__" apart, since [Definition.Within]
+// reads the one for the other. That leaves out one of [WithMCP] or
+// [WithMCPTransport] with a prefix, whose label is a number: give it with
+// WithMCPRemote. A server with no prefix names its tools itself; one it names
+// as another server's, "mcp__<server>__…", comes with the server that has it
+// and not by its name.
 //
 // By hand it is the choice made before the options are: the tools, skill
 // sources, scopes and parts d names, and no others, passed to New.
@@ -390,12 +398,12 @@ func (d *Definition) holdsMemory(tools []agenttool.Tool) error {
 
 func (s *settings) defineServers() error {
 	d := s.definition
-	have := map[string]bool{}
+	s.servers = nil
 	for i, dial := range s.mcp {
-		have[dial.label(i)] = true
+		s.servers = append(s.servers, dial.label(i))
 	}
 	for _, dv := range s.deferredMCP {
-		have[dv.Name] = true
+		s.servers = append(s.servers, dv.Name)
 	}
 	// A server not started costs a line of the listing: only one the agent
 	// has, or has a tool of, is there for it to start.
@@ -403,7 +411,7 @@ func (s *settings) defineServers() error {
 		return !slices.Contains(d.Servers, dv.Name) &&
 			!slices.ContainsFunc(d.Tools, func(t string) bool { return strings.HasPrefix(t, dv.prefix()+"__") })
 	})
-	return lacks("MCP server", d.Servers, func(name string) bool { return have[name] })
+	return lacks("MCP server", d.Servers, func(name string) bool { return slices.Contains(s.servers, name) })
 }
 
 func (s *settings) defineTools() error {
@@ -422,7 +430,7 @@ func (s *settings) defineTools() error {
 		mu.Lock()
 		delete(missed, t.Name())
 		mu.Unlock()
-		return d.offers(source, t.Name()) && (host == nil || host(source, t))
+		return d.offers(source, t.Name(), s.servers) && (host == nil || host(source, t))
 	}
 	s.missedTools = func() []string {
 		mu.Lock()
@@ -445,6 +453,7 @@ func (s *settings) undefined(cat *agentskill.Catalog, servers []mcpServer) error
 			slices.ContainsFunc(servers, func(sv mcpServer) bool { return strings.HasPrefix(name, sv.remote.Name("")) })
 	}
 	return errors.Join(
+		s.crossed(servers),
 		lacks("skill", s.definition.Skills, func(name string) bool {
 			return name == AllSkills || cat != nil && slices.ContainsFunc(cat.Listed(), func(sk *agentskill.Skill) bool { return sk.ListedName() == name })
 		}),
@@ -452,16 +461,40 @@ func (s *settings) undefined(cat *agentskill.Catalog, servers []mcpServer) error
 	)
 }
 
+// crossed is the error of the servers the agent has, or has a tool of, whose
+// tools are prefixed with another name than theirs, nil for none.
+func (s *settings) crossed(servers []mcpServer) error {
+	d := s.definition
+	var errs []error
+	check := func(name, prefix string) {
+		if prefix == "" || prefix == name+"__" || prefix == serverTool+name+"__" ||
+			!slices.Contains(d.Servers, name) && !slices.ContainsFunc(d.Tools, func(t string) bool { return strings.HasPrefix(t, prefix) }) {
+			return
+		}
+		errs = append(errs, fmt.Errorf("agentkit: WithDefinition: the MCP server %q prefixes its tools %q, so whose they are cannot be told by name; give it with WithMCPRemote or WithDeferredMCP under the name it prefixes them with", name, prefix))
+	}
+	for _, sv := range servers {
+		check(strings.TrimPrefix(sv.label, "mcp:"), sv.remote.Name(""))
+	}
+	for _, dv := range s.deferredMCP {
+		check(dv.Name, dv.prefix()+"__")
+	}
+	return errors.Join(errs...)
+}
+
 // offers reports whether the agent has the tool name of the source labelled
-// source.
-func (d *Definition) offers(source, name string) bool {
+// source, on a host with the MCP servers named. A tool named as one of a
+// server's is that server's, since Within lets it through as such, so a tool
+// another source names so is not the one the definition means.
+func (d *Definition) offers(source, name string, servers []string) bool {
 	switch {
 	case source == "WithSkills" || source == "WithMemory":
 		return true // built over what the agent has
 	case d.hasServer(source):
 		return true
 	}
-	return slices.Contains(d.Tools, name)
+	return slices.Contains(d.Tools, name) &&
+		!slices.ContainsFunc(servers, func(s string) bool { return source != "mcp:"+s && toolOf(s, name) })
 }
 
 // hasServer reports whether label is an MCP server's the agent has; without

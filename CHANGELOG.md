@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   names, and no others. The host's filters still hold. A name the host does
   not have fails `New`; a server's tool, `mcp__…`, is matched each turn
   instead, and so is any other something on the host could still bring, one
-  under a server's prefix or beside a `WithToolProvider`. A memory option
+  under a server's prefix or beside a `WithToolProvider`. A server it names,
+  or names a tool of, must prefix its tools with its own name, or `New` says
+  both names; a tool another server gives such a name is not the one meant.
+  A memory option
   that gives or needs a scope the definition lacks is passed over, and `New`
   fails if the memory tools take one all the same. An archive can be read
   and not written, in `MemoryRead`; the block shows none. `WithAgentsMD` is two parts to a definition, the project's files

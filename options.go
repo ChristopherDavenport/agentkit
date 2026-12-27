@@ -117,6 +117,8 @@ type settings struct {
 	// tools it names that no source has offered so far.
 	definition  *Definition
 	missedTools func() []string
+	// servers are the names of the host's MCP servers, for the definition.
+	servers []string
 	// mcpConnectFailure is WithMCPConnectFailure's function.
 	mcpConnectFailure func(MCPConnectError) error
 	// deferredMCP is WithDeferredMCP's servers.
@@ -1054,8 +1056,7 @@ func WithMCPTransport(t sdk.Transport, opts ...mcpclient.Option) Option {
 // leaves it open; once it is closed, the kit offers its tools no longer.
 //
 // Under a [Definition], name the server as its tools are prefixed: docs, for
-// one connected with mcpclient.WithPrefix("mcp__docs"), or
-// [Definition.Within] cannot tell whose a tool is.
+// one connected with mcpclient.WithPrefix("mcp__docs"), or New refuses it.
 //
 // It is how the agents of one session share a server: each has a kit of
 // its own holding the same remote, and its own [WithToolFilter] over it. A

@@ -1845,7 +1845,8 @@ fewer options:
   call to that list.
 - `WithDeferredMCP`: the servers named, and those a tool named is of.
 - `ToolProvider`: a filter ahead of `WithToolFilter`'s that keeps the tools
-  named and those of a server named.
+  named and those of a server named; a tool named as a server's,
+  `mcp__<server>__<tool>`, is kept from that server alone.
 
 Without a definition, `WithMemory` over read scopes alone
 (`WithMemoryReadScopes`) is built the same way.

@@ -106,11 +106,15 @@ func TestWithinDecidesEveryField(t *testing.T) {
 // tools are made to be taken for each other's.
 func powers(d Definition) map[string]bool {
 	out := map[string]bool{}
-	for _, server := range []string{"a", "a_", "a__b", "b"} {
-		for _, tool := range []string{"x", "_x", "b__x", "b"} {
-			name := "mcp__" + server + "__" + tool
-			if d.offers("mcp:"+server, name) {
-				out["tool "+name+" of "+server] = true
+	servers := []string{"a", "a_", "a__b", "b"}
+	for _, server := range servers {
+		// A server names its tools itself, and so as another's.
+		for _, as := range servers {
+			for _, tool := range []string{"x", "_x", "b__x", "b"} {
+				name := "mcp__" + as + "__" + tool
+				if d.offers("mcp:"+server, name, servers) {
+					out["tool "+name+" of "+server] = true
+				}
 			}
 		}
 		if d.hasServer("mcp:" + server) {
@@ -118,7 +122,7 @@ func powers(d Definition) map[string]bool {
 		}
 	}
 	for _, tool := range []string{"read", "bash"} {
-		if d.offers("WithTools", tool) {
+		if d.offers("WithTools", tool, servers) {
 			out["tool "+tool] = true
 		}
 	}

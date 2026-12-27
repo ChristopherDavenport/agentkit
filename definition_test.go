@@ -320,6 +320,60 @@ func TestADefinitionsServersAndTheirTools(t *testing.T) {
 	}
 }
 
+// A server's name and the prefix of its tools are one to a definition that
+// has either: crossed, an agent would be given another server's tool.
+func TestAServerIsNamedAsItsToolsAre(t *testing.T) {
+	remote := func(name, prefix, tool string) agentkit.Option {
+		return agentkit.WithMCPRemote(name, connected(t, serveMCP(t, tool), mcpclient.WithPrefix(prefix)))
+	}
+	crossed := []agentkit.Option{remote("docs", "mcp__mail", "send"), remote("mail", "mcp__docs", "lookup")}
+	deferred := []agentkit.Option{agentkit.WithToolSearch(agentkit.DeferMCPTools), agentkit.WithDeferredMCP(agentkit.DeferredMCP{
+		Name: "github", Prefix: "gh", Transport: func(context.Context) (sdk.Transport, error) { return serveMCP(t, "one"), nil },
+	})}
+	dialed := []agentkit.Option{agentkit.WithMCPTransport(serveMCP(t, "one"), mcpclient.WithPrefix("mcp__docs"))}
+	maker := agentkit.Definition{Servers: []string{"docs"}}
+	for name, tc := range map[string]struct {
+		host []agentkit.Option
+		d    agentkit.Definition
+		want []string // of the error, none for no error
+	}{
+		"the server":                 {crossed, maker, []string{`"docs"`, `"mcp__mail__"`}},
+		"a tool of it":               {crossed, agentkit.Definition{Tools: []string{"mcp__docs__lookup"}}.Within(maker), []string{`"mail"`, `"mcp__docs__"`}},
+		"neither":                    {append(crossed, agentkit.WithTools(namedTool(t, "read"))), agentkit.Definition{Tools: []string{"read"}}, nil},
+		"one that starts later":      {deferred, agentkit.Definition{Servers: []string{"github"}}, []string{`"github"`, `"gh__"`}},
+		"a tool of one that does":    {deferred, agentkit.Definition{Tools: []string{"gh__one"}}, []string{`"github"`, `"gh__"`}},
+		"a tool of one with no name": {dialed, agentkit.Definition{Tools: []string{"mcp__docs__one"}}, []string{`"#1 `, `"mcp__docs__"`}},
+		"the same, less mcp__":       {[]agentkit.Option{remote("hub", "hub", "one")}, agentkit.Definition{Servers: []string{"hub"}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit, err := agentkit.New(t.Context(), append(tc.host, agentkit.WithModel(stubModel{}, "m"), agentkit.WithDefinition(tc.d))...)
+			if err == nil {
+				defer kit.Close()
+			}
+			if (err == nil) != (len(tc.want) == 0) {
+				t.Fatalf("err = %v, want one naming %v", err, tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("err = %v, want it to name %s", err, w)
+				}
+			}
+		})
+	}
+
+	// One with no prefix names its tools itself. What it names as another
+	// server's is its own, for an agent that has it, and nobody's by name.
+	host := []agentkit.Option{remote("docs", "mcp__docs", "lookup"), agentkit.WithMCPRemote("bare", connected(t, serveMCP(t, "mcp__docs__purge")))}
+	for want, d := range map[string]agentkit.Definition{
+		"mcp__docs__lookup": agentkit.Definition{Tools: []string{"mcp__docs__purge", "mcp__docs__lookup"}}.Within(maker),
+		"mcp__docs__purge":  {Servers: []string{"bare"}},
+	} {
+		if got := toolsOf(t, defined(t, d, host...)); got != want {
+			t.Errorf("tools = %s, want %s", got, want)
+		}
+	}
+}
+
 // A server that starts at its first use is listed to an agent that has it
 // or a tool of it, and to no other.
 func TestADefinitionsDeferredServers(t *testing.T) {
@@ -663,7 +717,7 @@ func TestADefinitionMayNameAToolStillToCome(t *testing.T) {
 		return agentkit.WithMCPRemote("hub", connected(t, serveMCP(t, "one"), mcpclient.WithPrefix("hub")))
 	}
 	deferred := []agentkit.Option{agentkit.WithToolSearch(agentkit.DeferMCPTools), agentkit.WithDeferredMCP(agentkit.DeferredMCP{
-		Name: "github", Prefix: "gh", Transport: func(context.Context) (sdk.Transport, error) { return serveMCP(t, "one"), nil },
+		Name: "gh", Prefix: "gh", Transport: func(context.Context) (sdk.Transport, error) { return serveMCP(t, "one"), nil },
 	})}
 	for name, tc := range map[string]struct {
 		tool string
