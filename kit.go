@@ -70,7 +70,9 @@ import (
 // That is the right sharing for concurrent runs of one agent, in one
 // conversation or in many, and the wrong sharing for two different
 // agents, each with its own instructions, which want two prompts, two
-// manifests and usually two sessions. Give each of those its own kit.
+// manifests and usually two sessions. Give each of those its own kit,
+// built from the options they share and a [Definition] of each,
+// [WithDefinition].
 //
 // # Handoffs
 //
@@ -94,6 +96,8 @@ import (
 // the sender's.
 type Kit struct {
 	cfg agentturn.Config
+	// definition is [WithDefinition]'s, nil without it.
+	definition *Definition
 	// questionEvents is [WithQuestionEvents]: cfg's ToolElicitor is
 	// [Kit.questions], which [Kit.Control] gives an agent without one.
 	questionEvents bool
@@ -465,6 +469,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 	if s.model == nil {
 		return nil, fmt.Errorf("agentkit: %w; pass WithModel", agentturn.ErrNoModel)
 	}
+	if err := s.define(); err != nil {
+		return nil, err
+	}
 	if s.policySet && s.engine != nil {
 		return nil, errors.New("agentkit: WithPolicy and WithEngine both set; the kit builds an engine or is given one")
 	}
@@ -497,7 +504,7 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		s.verdicts = chainVerdicts(observe, s.verdicts)
 	}
 
-	k := &Kit{memory: s.memStore != nil, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
+	k := &Kit{definition: s.definition, memory: s.memStore != nil, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
 	if k.now == nil {
 		k.now = time.Now
 	}
@@ -527,6 +534,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		return fail(err)
 	}
 	if err := k.build(ctx, &s); err != nil {
+		return fail(err)
+	}
+	if err := s.undefined(k.catalog); err != nil {
 		return fail(err)
 	}
 	if err := k.settleHeld(ctx, &s); err != nil {
@@ -789,14 +799,14 @@ func (k *Kit) assemble(ctx context.Context, s *settings) error {
 	}
 
 	if s.agentsMDSet {
-		part, om, err := agentsMDPart(s, share(s.budget, avail))
+		group, om, err := agentsMDParts(s, share(s.budget, avail))
 		if err != nil {
 			return err
 		}
-		parts[agentsmd.PartID] = single(part)
+		parts[agentsmd.PartID] = group
 		k.omitted = append(k.omitted, om...)
 		if s.budget > 0 {
-			avail -= int64(len(part.Text))
+			avail -= int64(len(agentsession.JoinInstructions(group)))
 		}
 	}
 	if s.memStore != nil {
@@ -868,7 +878,7 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 
 // borrow takes the connected server WithMCPRemote gave.
 func (k *Kit) borrow(d mcpDial) error {
-	label := "mcp:" + d.name
+	label := "mcp:" + d.label(0)
 	switch {
 	case !validServerName(d.name):
 		return fmt.Errorf("agentkit: WithMCPRemote: %q is not a server name; it takes letters, digits, '-' and '_'", d.name)
@@ -1043,6 +1053,9 @@ func (t *stderrTail) String() string {
 // type, and a conflict between them that blamed the same string twice
 // would not tell an operator which of the two to prefix.
 func (d mcpDial) label(i int) string {
+	if d.borrowed {
+		return d.name
+	}
 	what := transportLabel(d.transport)
 	if fields := strings.Fields(d.command); len(fields) > 0 {
 		what = fields[0]
@@ -1453,15 +1466,50 @@ func offerReadIf(tools []agenttool.Tool, dropped bool) []agenttool.Tool {
 // writer, so nothing in it names a tool it does not offer.
 // agentmemory.Tools panics on scopes it cannot build over, and New is
 // the call documented to fail, so the panic is returned as an error.
-func (k *Kit) memoryTools(s *settings) (tools []agenttool.Tool, err error) {
+func (k *Kit) memoryTools(s *settings) ([]agenttool.Tool, error) {
+	tools, err := s.buildMemoryTools(agentmemory.WithRendered(k.writeManifest))
+	if err != nil {
+		return nil, err
+	}
+	k.memReader = agentmemory.SearchTool
+	isRead := func(t agenttool.Tool) bool { return t.Name() == agentmemory.ReadTool }
+	if slices.ContainsFunc(tools, isRead) {
+		k.memReader = agentmemory.ReadTool
+	} else {
+		reading, err := s.buildMemoryTools(agentmemory.WithRead())
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(reading, isRead); i >= 0 {
+			tools = append(tools, reading[i])
+			k.readOnDrop = true
+		}
+	}
+	for i, t := range tools {
+		if memoryWrites[t.Name()] {
+			tools[i] = k.writeAsRendered(t)
+		}
+	}
+	return tools, nil
+}
+
+// buildMemoryTools is agentmemory's tools over the scopes the options
+// give, opts ahead of [settings.memToolOptions]. With scopes to read alone,
+// which agentmemory has no tool set for, it is the ones that read of a set
+// over them.
+func (s *settings) buildMemoryTools(opts ...agentmemory.ToolOption) (tools []agenttool.Tool, err error) {
 	for _, a := range s.archiveScopes() {
 		if slices.Contains(s.memScopes, a) || slices.Contains(s.memRead, a) {
 			return nil, fmt.Errorf("agentkit: memory scope %q is an archive and rendered; WithMemoryArchive names a scope the block never shows, so leave it out of WithMemory and WithMemoryReadScopes", a)
 		}
 	}
-	writable := s.writableScopes()
-	if len(writable) == 0 {
-		return nil, errors.New("agentkit: WithMemory has no writable scope; agentmemory's tools need one, so leave at least one scope out of WithMemoryReadScopes")
+	scopes := s.writableScopes()
+	readOnly := len(scopes) == 0
+	if readOnly {
+		scopes = s.readScopes()
+	}
+	if len(scopes) == 0 {
+		return nil, errors.New("agentkit: WithMemory has no scope; name one there or in WithMemoryReadScopes")
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -1471,23 +1519,9 @@ func (k *Kit) memoryTools(s *settings) (tools []agenttool.Tool, err error) {
 			}
 		}
 	}()
-	tools = agentmemory.Tools(s.memStore, writable,
-		append([]agentmemory.ToolOption{agentmemory.WithRendered(k.writeManifest)}, s.memToolOptions()...)...)
-	k.memReader = agentmemory.SearchTool
-	if slices.ContainsFunc(tools, func(t agenttool.Tool) bool { return t.Name() == agentmemory.ReadTool }) {
-		k.memReader = agentmemory.ReadTool
-	} else {
-		for _, t := range agentmemory.Tools(s.memStore, writable, append(s.memToolOptions(), agentmemory.WithRead())...) {
-			if t.Name() == agentmemory.ReadTool {
-				tools = append(tools, t)
-				k.readOnDrop = true
-			}
-		}
-	}
-	for i, t := range tools {
-		if memoryWrites[t.Name()] {
-			tools[i] = k.writeAsRendered(t)
-		}
+	tools = agentmemory.Tools(s.memStore, scopes, append(opts, s.memToolOptions()...)...)
+	if readOnly {
+		tools = slices.DeleteFunc(tools, func(t agenttool.Tool) bool { return memoryWrites[t.Name()] })
 	}
 	return tools, nil
 }
@@ -3622,7 +3656,7 @@ func (k *Kit) offeredServers(ctx context.Context, servers []mcpServer) map[strin
 	}
 	out := map[string]bool{}
 	for _, o := range origins {
-		if k.engine == nil || kept[o.Name] {
+		if (k.engine == nil || kept[o.Name]) && k.definition.hasServer(o.Source) {
 			out[o.Source] = true
 		}
 	}

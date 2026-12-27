@@ -5,6 +5,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added: `Definition`, one agent written down as a plain value, and
+  `WithDefinition(d)`, which builds it out of what the other options say
+  the host has: the parts, tools, MCP servers, skills and memory scopes it
+  names, and no others. The host's filters still hold. A name the host does
+  not have fails `New`; a server's tool, `mcp__…`, is matched each turn
+  instead. `WithAgentsMD` is two parts to a definition, the project's files
+  (`agentsmd.PartID`) and the person's, `Options.Extra`
+  (`PartAgentsMDPerson`).
+- Added: `Definition.Within(maker)`, the narrower of two definitions: what
+  an agent may give one it makes. What the maker lacks is left out.
+- Changed: `WithMemory` with every scope in `WithMemoryReadScopes` is no
+  longer an error from `New`: the block is rendered, the model has
+  `memory_search` (and `memory_read` as before) and no tool that writes,
+  and the usage paragraph says it only reads.
 - Added: `WithMCPRemote(name, remote)`: a kit offers an MCP server that is
   connected already, labelled `mcp:<name>`, and does not close it, so the
   kits of several agents share one connection, each with a `WithToolFilter`

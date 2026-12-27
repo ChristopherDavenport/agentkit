@@ -1,0 +1,506 @@
+package agentkit_test
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ChristopherDavenport/agentkit"
+	"github.com/ChristopherDavenport/agentmemory"
+	"github.com/ChristopherDavenport/agentsession"
+	"github.com/ChristopherDavenport/agentskill"
+	"github.com/ChristopherDavenport/agentsmd"
+	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agentturn"
+	"github.com/ChristopherDavenport/agentturn/compact"
+	"github.com/ChristopherDavenport/openresponses"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// defined is a kit of d over host.
+func defined(t *testing.T, d agentkit.Definition, host ...agentkit.Option) *agentkit.Kit {
+	t.Helper()
+	kit, err := agentkit.New(t.Context(), append([]agentkit.Option{agentkit.WithDefinition(d), agentkit.WithModel(&scriptModel{}, "m")}, host...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kit.Close() })
+	return kit
+}
+
+func toolsOf(t *testing.T, kit *agentkit.Kit) string {
+	t.Helper()
+	return strings.Join(toolNames(kit.Config().ResolveTools(t.Context())), ",")
+}
+
+func says(id, text string) agentkit.Option {
+	return agentkit.WithPart(id, "host", func(context.Context) (agentkit.PartRender, error) { return agentkit.PartRender{Text: text}, nil })
+}
+
+// Two agents of one session, a primary and one that supports it, are two
+// definitions over one host: the same tools, server, skills, memory and
+// files. Each one's requests hold what it names and nothing of the other's,
+// each compacts, and each is recorded with its own parts.
+func TestTwoDefinitionsOverOneHost(t *testing.T) {
+	root := t.TempDir()
+	project, home := filepath.Join(root, "project"), filepath.Join(root, "home", "AGENTS.md")
+	writeFile(t, filepath.Join(project, "AGENTS.md"), "PROJECT RULES")
+	writeFile(t, home, "PERSONAL RULES")
+	skills := skillDir(t, filepath.Join(root, "skills"), "deploying", "how to deploy", "deploy with care")
+	skillDir(t, filepath.Join(root, "skills"), "digging", "how to dig", "dig with care")
+	mem := memStore(t,
+		agentmemory.Entry{Scope: "user", Name: "tea", Content: "PERSON LIKES TEA"},
+		agentmemory.Entry{Scope: "project", Name: "build", Content: "BUILD WITH MAKE"},
+	)
+	docs := connected(t, serveInstructed(t, "mcp__docs__lookup", "LOOK UP FIRST"))
+	mail := connected(t, serveInstructed(t, "mcp__mail__send", "MAIL WITH CARE"))
+	host := func(model agentturn.Model, more ...agentkit.Option) []agentkit.Option {
+		return append([]agentkit.Option{
+			agentkit.WithModel(model, "m"),
+			agentkit.WithTools(namedTool(t, "read"), namedTool(t, "bash")),
+			agentkit.WithMCPRemote("docs", docs), agentkit.WithMCPRemote("mail", mail),
+			agentkit.WithSkills(skills),
+			agentkit.WithMemory(mem, "user", "project"),
+			agentkit.WithAgentsMD(project, agentsmd.Options{Root: project, Extra: []string{home}}),
+			says("place", "HOST PLACE"),
+			agentkit.WithCompaction(1200, compact.WithKeepLast(1), compact.WithMinFold(0)),
+		}, more...)
+	}
+	primary := agentkit.Definition{
+		Name: "primary", Instructions: "LEAD THE WORK",
+		Parts: []string{"place", agentsmd.PartID, agentkit.PartAgentsMDPerson},
+		Tools: []string{"read", "bash"}, Servers: []string{"mail"}, Skills: []string{agentkit.AllSkills},
+		Memory: []agentmemory.Scope{"user"},
+	}
+	support := agentkit.Definition{
+		Name: "support", Instructions: "HELP THE LEAD",
+		Parts: []string{agentsmd.PartID},
+		Tools: []string{"read"}, Servers: []string{"docs"}, Skills: []string{"digging"},
+		MemoryRead: []agentmemory.Scope{"project"},
+	}
+
+	sessions := agentsession.NewMemoryStore()
+	lead, help := &scriptModel{}, &scriptModel{}
+	first, err := agentkit.New(t.Context(), append(host(lead, agentkit.WithSession(sessions, agentsession.Header{})), agentkit.WithDefinition(primary))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	agent := agentturn.New(first.Config(), first.AgentOptions()...)
+	defer first.Attach(agent)()
+	second, err := agentkit.New(t.Context(), append(host(help, agentkit.WithRecorder(first.Recorder())), agentkit.WithDefinition(support))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	child, ctx, childID := startedChild(t, second)
+
+	for range 6 {
+		text := strings.Repeat("words ", 200)
+		if _, err := agent.Prompt(t.Context(), openresponses.UserText(text)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := child.Prompt(ctx, openresponses.UserText(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name          string
+		model         *scriptModel
+		session       string
+		has, hasNot   []string
+		tools         string
+		parts, noPart []string
+	}{
+		{
+			name: "primary", model: lead, session: first.SessionID(),
+			has:    []string{"LEAD THE WORK", "HOST PLACE", "PROJECT RULES", "PERSONAL RULES", "PERSON LIKES TEA", "deploying", "digging", "MAIL WITH CARE"},
+			hasNot: []string{"HELP THE LEAD", "BUILD WITH MAKE", "LOOK UP FIRST"},
+			tools:  "read,bash,skill,memory_save,memory_patch,memory_forget,memory_search,mcp__mail__send",
+			parts:  []string{agentkit.PartProduct, "place", agentkit.PartSkills, "mcp:mail", "memory/user/tea", agentkit.PartAgentsMDPerson, agentsmd.PartID},
+			noPart: []string{"mcp:docs", "memory/project/build"},
+		},
+		{
+			name: "support", model: help, session: childID,
+			has:    []string{"HELP THE LEAD", "PROJECT RULES", "BUILD WITH MAKE", "digging", "LOOK UP FIRST"},
+			hasNot: []string{"LEAD THE WORK", "HOST PLACE", "PERSONAL RULES", "PERSON LIKES TEA", "deploying", "MAIL WITH CARE", "memory_save"},
+			tools:  "read,skill,memory_search,mcp__docs__lookup",
+			parts:  []string{agentkit.PartProduct, agentkit.PartSkills, "mcp:docs", "memory/project/build", agentsmd.PartID},
+			noPart: []string{"place", agentkit.PartAgentsMDPerson, "mcp:mail", "memory/user/tea"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			asked := 0
+			for _, req := range tc.model.requests() {
+				if len(req.Tools) == 0 {
+					continue // a summary's
+				}
+				asked++
+				var tools []string
+				for _, tool := range req.Tools {
+					tools = append(tools, tool.(*openresponses.FunctionTool).Name)
+				}
+				if got := strings.Join(tools, ","); got != tc.tools {
+					t.Fatalf("tools = %s\nwant    %s", got, tc.tools)
+				}
+				for _, s := range tc.has {
+					if !strings.Contains(req.Instructions, s) {
+						t.Errorf("a request does not hold %q", s)
+					}
+				}
+				for _, s := range tc.hasNot {
+					if strings.Contains(req.Instructions, s) {
+						t.Errorf("a request holds %q, which is not the agent's", s)
+					}
+				}
+			}
+			if asked != 6 {
+				t.Fatalf("%d requests, want one a prompt", asked)
+			}
+			if recordedFolds(t, sessions, tc.session) == 0 {
+				t.Error("the agent never compacted")
+			}
+			parts := partsInForce(t, sessions, tc.session)
+			for _, id := range tc.parts {
+				if _, ok := partByID(parts, id); !ok {
+					t.Errorf("the record has no part %q", id)
+				}
+			}
+			for _, id := range tc.noPart {
+				if _, ok := partByID(parts, id); ok {
+					t.Errorf("the record has the part %q", id)
+				}
+			}
+			if p, _ := partByID(parts, agentkit.PartSkills); tc.name == "support" && strings.Contains(p.Text, "deploying") {
+				t.Error("the record names a skill the agent does not have")
+			}
+		})
+	}
+	// What the configuration says before any request is the agent's too.
+	for _, s := range []string{"deploying", "PERSONAL RULES", "PERSON LIKES TEA"} {
+		if strings.Contains(second.Config().Instructions, s) {
+			t.Errorf("the supporting agent's configuration holds %q", s)
+		}
+	}
+}
+
+// A definition with nothing in it is an agent with nothing: no field left
+// out is read as all the host has.
+func TestADefinitionLeftEmptyGivesNothing(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "AGENTS.md"), "RULES")
+	kit := defined(t, agentkit.Definition{Instructions: "Be brief."},
+		agentkit.WithTools(namedTool(t, "read")),
+		agentkit.WithToolProvider(func(context.Context) []agenttool.Tool { return []agenttool.Tool{namedTool(t, "late")} }),
+		agentkit.WithSessionSearch(),
+		agentkit.WithMCPRemote("docs", connected(t, serveInstructed(t, "lookup", "LOOK UP"))),
+		agentkit.WithDeferredMCP(agentkit.DeferredMCP{Name: "slow", Description: "SLOW ONE", Transport: func(context.Context) (sdk.Transport, error) { return nil, nil }}),
+		agentkit.WithToolSearch(agentkit.DeferMCPTools),
+		agentkit.WithSkills(skillDir(t, root, "digging", "how to dig", "dig")),
+		agentkit.WithMemory(memStore(t, agentmemory.Entry{Scope: "user", Name: "tea", Content: "TEA"}), "user"),
+		agentkit.WithAgentsMD(root, agentsmd.Options{Root: root}),
+		says("place", "HOST PLACE"))
+	if got := toolsOf(t, kit); got != "" {
+		t.Errorf("tools = %s, want none", got)
+	}
+	if got := kit.Config().Instructions; got != "Be brief." {
+		t.Errorf("instructions = %q", got)
+	}
+	if kit.Catalog() != nil {
+		t.Error("the kit has a catalogue")
+	}
+}
+
+// A name the host does not have is refused, in words that name it, and so
+// is what the definition and an option both say.
+func TestNewRefusesWhatADefinitionNamesAndTheHostLacks(t *testing.T) {
+	root := t.TempDir()
+	host := []agentkit.Option{
+		agentkit.WithModel(stubModel{}, "m"),
+		agentkit.WithTools(namedTool(t, "read")),
+		agentkit.WithSkills(skillDir(t, filepath.Join(root, "skills"), "digging", "how to dig", "dig")),
+		agentkit.WithMemory(memStore(t), "user", "rules"), agentkit.WithMemoryReadScopes("rules"),
+		agentkit.WithMCPRemote("docs", connected(t, serveMCP(t, "mcp__docs__lookup"))),
+		agentkit.WithAgentsMD(root, agentsmd.Options{Root: root}),
+		says("place", "here"),
+	}
+	type scopes = []agentmemory.Scope
+	for name, tc := range map[string]struct {
+		d     agentkit.Definition
+		extra []agentkit.Option
+		want  string
+	}{
+		"a tool":                  {d: agentkit.Definition{Tools: []string{"read", "raed", "rm"}}, want: `no tool "raed", "rm"`},
+		"a skill":                 {d: agentkit.Definition{Skills: []string{"digging", "diving"}}, want: `no skill "diving"`},
+		"a server":                {d: agentkit.Definition{Servers: []string{"docs", "mail"}}, want: `no MCP server "mail"`},
+		"a part":                  {d: agentkit.Definition{Parts: []string{"place", "plaice"}}, want: `no part "plaice"`},
+		"a person's file":         {d: agentkit.Definition{Parts: []string{agentkit.PartAgentsMDPerson}}, want: "no part"},
+		"a scope":                 {d: agentkit.Definition{MemoryRead: scopes{"mine"}}, want: `no memory scope to read "mine"`},
+		"writing a read scope":    {d: agentkit.Definition{Memory: scopes{"rules"}}, want: `no memory scope to write "rules"`},
+		"a name beside it":        {extra: []agentkit.Option{agentkit.WithName("n", "")}, want: "WithName"},
+		"instructions beside it":  {extra: []agentkit.Option{agentkit.WithInstructions("i")}, want: "WithInstructions"},
+		"several, each named":     {d: agentkit.Definition{Parts: []string{"x"}, Servers: []string{"y"}}, want: `no MCP server "y"`},
+		"a tool of a library's":   {d: agentkit.Definition{Tools: []string{"memory_save"}}, want: `no tool "memory_save"`},
+		"nothing, all it has":     {d: agentkit.Definition{Parts: []string{"place", agentsmd.PartID}, Tools: []string{"read"}, Skills: []string{agentkit.AllSkills}, Servers: []string{"docs"}, Memory: scopes{"user"}, MemoryRead: scopes{"rules"}}},
+		"nothing, a tool to come": {d: agentkit.Definition{Tools: []string{"mcp__docs__soon"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit, err := agentkit.New(t.Context(), slices.Concat(host, tc.extra, []agentkit.Option{agentkit.WithDefinition(tc.d)})...)
+			if err == nil {
+				defer kit.Close()
+			}
+			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+				t.Fatalf("err = %v, want one saying %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// The host's filters hold over a definition, wherever they stand among the
+// options, and take away what it names; the tool is not one the host lacks.
+func TestADefinitionDoesNotReplaceTheHostsFilters(t *testing.T) {
+	root := t.TempDir()
+	skills := skillDir(t, root, "digging", "how to dig", "dig")
+	skillDir(t, root, "private", "the person's", "own")
+	kit := defined(t, agentkit.Definition{Tools: []string{"read", "bash"}, Skills: []string{"digging", "private"}, MaxTurns: 50},
+		agentkit.WithTools(namedTool(t, "read"), namedTool(t, "bash"), namedTool(t, "write")),
+		agentkit.WithSkills(skills),
+		agentkit.WithToolFilter(func(_ string, tool agenttool.Tool) bool { return tool.Name() != "bash" }),
+		agentkit.WithSkillFilter(func(_ context.Context, sk agentskill.Skill) bool { return sk.Name != "private" }),
+		agentkit.WithMaxTurns(20))
+	if got := toolsOf(t, kit); got != "read,skill" {
+		t.Errorf("tools = %s, want what both let through", got)
+	}
+	if got := kit.Config().MaxTurns; got != 20 {
+		t.Errorf("MaxTurns = %d, want the host's lower 20", got)
+	}
+	agent := agentturn.New(kit.Config())
+	if _, err := agent.Prompt(t.Context(), openresponses.UserText("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if got := kit.Parts(); strings.Contains(agentsession.JoinInstructions(got), "private") {
+		t.Error("a request lists the skill the host's filter leaves out")
+	}
+}
+
+// A server in a definition brings all it has, a tool it adds later among
+// them; a tool of a server brings that tool, with no word of the server's.
+func TestADefinitionsServersAndTheirTools(t *testing.T) {
+	srv := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "0"}, &sdk.ServerOptions{Instructions: "LOOK UP FIRST"})
+	add := func(name string) {
+		sdk.AddTool(srv, &sdk.Tool{Name: name}, func(context.Context, *sdk.CallToolRequest, struct{}) (*sdk.CallToolResult, any, error) {
+			return &sdk.CallToolResult{}, nil, nil
+		})
+	}
+	add("mcp__docs__one")
+	add("mcp__docs__two")
+	remote := connected(t, serveServer(t, srv))
+	whole := defined(t, agentkit.Definition{Servers: []string{"docs"}}, agentkit.WithMCPRemote("docs", remote))
+	single := defined(t, agentkit.Definition{Tools: []string{"mcp__docs__two", "mcp__docs__three"}}, agentkit.WithMCPRemote("docs", remote))
+	if a, b := toolsOf(t, whole), toolsOf(t, single); a != "mcp__docs__one,mcp__docs__two" || b != "mcp__docs__two" {
+		t.Errorf("tools = %s and %s", a, b)
+	}
+	if a, b := whole.Config().Instructions, single.Config().Instructions; !strings.Contains(a, "LOOK UP FIRST") || strings.Contains(b, "LOOK UP FIRST") {
+		t.Errorf("instructions = %q and %q, want the server's with the server alone", a, b)
+	}
+	add("mcp__docs__three")
+	if err := remote.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if a, b := toolsOf(t, whole), toolsOf(t, single); !strings.Contains(a, "three") || b != "mcp__docs__three,mcp__docs__two" && b != "mcp__docs__two,mcp__docs__three" {
+		t.Errorf("tools = %s and %s once the server has a third", a, b)
+	}
+}
+
+// A server that starts at its first use is listed to an agent that has it
+// or a tool of it, and to no other.
+func TestADefinitionsDeferredServers(t *testing.T) {
+	host := []agentkit.Option{
+		agentkit.WithToolSearch(agentkit.DeferMCPTools),
+		agentkit.WithDeferredMCP(
+			agentkit.DeferredMCP{Name: "docs", Description: "DOCS LINE", Transport: func(context.Context) (sdk.Transport, error) {
+				return serveMCP(t, "one", "two"), nil
+			}},
+			agentkit.DeferredMCP{Name: "mail", Description: "MAIL LINE", Transport: func(context.Context) (sdk.Transport, error) { return nil, nil }}),
+	}
+	kit := defined(t, agentkit.Definition{Tools: []string{"mcp__docs__two"}}, host...)
+	if got := kit.Config().Instructions; !strings.Contains(got, "DOCS LINE") || strings.Contains(got, "MAIL LINE") {
+		t.Errorf("listing = %q", got)
+	}
+	if err := kit.StartMCP(t.Context(), "mcp:docs"); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range kit.Tools() {
+		got = append(got, o.Name)
+	}
+	if !slices.Equal(got, []string{"mcp__docs__two", agentkit.ToolSearchTool}) {
+		t.Errorf("tools once it runs = %v, want the one the agent has", got)
+	}
+}
+
+// memoryScopesOf is the scopes the named tool's schema takes.
+func memoryScopesOf(t *testing.T, kit *agentkit.Kit, name string) string {
+	t.Helper()
+	tool, ok := kit.LookupTool(name)
+	if !ok {
+		return ""
+	}
+	type enum struct{ Enum []string }
+	var schema struct {
+		Properties struct {
+			Scope  enum
+			Scopes struct{ Items enum }
+		}
+	}
+	if err := json.Unmarshal(tool.Parameters(), &schema); err != nil {
+		t.Fatal(err)
+	}
+	got := append(schema.Properties.Scope.Enum, schema.Properties.Scopes.Items.Enum...)
+	if len(got) == 0 {
+		t.Fatalf("%s names no scopes: %s", name, tool.Parameters())
+	}
+	return strings.Join(got, ",")
+}
+
+// An agent that only reads memory has the block and what reads, over its
+// scopes, and nothing that writes, nor a word that it could. A definition
+// says so, and the options alone can.
+func TestMemoryThatIsOnlyRead(t *testing.T) {
+	mem := memStore(t,
+		agentmemory.Entry{Scope: "rules", Name: "tabs", Content: "USE TABS"},
+		agentmemory.Entry{Scope: "user", Name: "tea", Content: "TEA"})
+	for name, kit := range map[string]*agentkit.Kit{
+		"a definition": defined(t, agentkit.Definition{MemoryRead: []agentmemory.Scope{"rules"}}, agentkit.WithMemory(mem, "user", "rules")),
+		"the options":  supportKit(t, agentkit.WithMemory(mem), agentkit.WithMemoryReadScopes("rules")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := toolsOf(t, kit); got != agentmemory.SearchTool {
+				t.Errorf("tools = %s, want the search alone", got)
+			}
+			if got := memoryScopesOf(t, kit, agentmemory.SearchTool); got != "rules" {
+				t.Errorf("the search reaches %s", got)
+			}
+			text := kit.Config().Instructions
+			if !strings.Contains(text, "USE TABS") || strings.Contains(text, "TEA") {
+				t.Errorf("the block is not the scope's alone:\n%s", text)
+			}
+			for _, w := range agentmemory.WriteTools() {
+				if strings.Contains(text, w) {
+					t.Errorf("the instructions name %s", w)
+				}
+			}
+		})
+	}
+	indexed := defined(t, agentkit.Definition{MemoryRead: []agentmemory.Scope{"rules"}}, agentkit.WithMemory(mem, "user", "rules"),
+		agentkit.WithMemoryRender(agentmemory.WithScopeIndex("rules")))
+	if got := toolsOf(t, indexed); got != agentmemory.SearchTool+","+agentmemory.ReadTool {
+		t.Errorf("tools = %s, want memory_read beside an index", got)
+	}
+}
+
+// The host's options for the memory's rendering and tools are kept for the
+// scopes an agent has, an archive among them, and passed over for the rest.
+func TestADefinitionKeepsTheMemoryOptionsOfItsScopes(t *testing.T) {
+	host := []agentkit.Option{
+		agentkit.WithMemory(memStore(t), "user", "project"),
+		agentkit.WithMemoryArchive("old", "older"),
+		agentkit.WithMemoryTools(agentmemory.WithInsert("old"), agentmemory.WithInsert("older")),
+		agentkit.WithMemoryRender(agentmemory.WithScopeIndex("user"), agentmemory.WithScopeIndex("project")),
+	}
+	all := defined(t, agentkit.Definition{Memory: []agentmemory.Scope{"user", "project", "old", "older"}}, host...)
+	if got := memoryScopesOf(t, all, agentmemory.InsertTool); got != "old,older" {
+		t.Errorf("the agent with all inserts into %q", got)
+	}
+	some := defined(t, agentkit.Definition{Memory: []agentmemory.Scope{"user", "old"}}, host...)
+	for tool, want := range map[string]string{
+		agentmemory.InsertTool: "old", agentmemory.SaveTool: "user,old", agentmemory.SearchTool: "user,old", agentmemory.ReadTool: "user,old",
+	} {
+		if got := memoryScopesOf(t, some, tool); got != want {
+			t.Errorf("%s takes %q, want %q", tool, got, want)
+		}
+	}
+	if text := some.Config().Instructions; strings.Contains(text, "project") || !strings.Contains(text, `"old"`) || strings.Contains(text, "older") {
+		t.Errorf("the block or its usage names what the agent does not have:\n%s", text)
+	}
+	none := defined(t, agentkit.Definition{Memory: []agentmemory.Scope{"project"}}, host...)
+	if got := toolsOf(t, none); strings.Contains(got, agentmemory.InsertTool) {
+		t.Errorf("tools = %s, with no archive to insert into", got)
+	}
+}
+
+// The person's files and the project's are two parts to choose from, the
+// person's first, and charged first to the one budget.
+func TestTheAgentsMDFilesAreTwoPartsToADefinition(t *testing.T) {
+	root := t.TempDir()
+	home := writeFile(t, filepath.Join(root, "home", "AGENTS.md"), strings.Repeat("p", 60))
+	project := filepath.Join(root, "project")
+	writeFile(t, filepath.Join(project, "AGENTS.md"), strings.Repeat("q", 60))
+	both := []string{agentsmd.PartID, agentkit.PartAgentsMDPerson}
+	for name, tc := range map[string]struct {
+		parts  []string
+		budget int64
+		want   []string
+		left   int
+	}{
+		"both":                     {parts: both, want: []string{agentkit.PartAgentsMDPerson, agentsmd.PartID}},
+		"the project's":            {parts: both[:1], want: both[:1]},
+		"the person's":             {parts: both[1:], want: both[1:]},
+		"room for one":             {parts: both, budget: 100, want: both[1:], left: 1},
+		"exactly spent":            {parts: both, budget: 60, want: both[1:], left: 1},
+		"room for the one it asks": {parts: both[:1], budget: 100, want: both[:1]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit := defined(t, agentkit.Definition{Parts: tc.parts},
+				agentkit.WithAgentsMD(project, agentsmd.Options{Root: project, Extra: []string{home}, Budget: tc.budget}))
+			var got []string
+			for _, p := range kit.Parts() {
+				got = append(got, p.ID)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("parts = %v, want %v", got, tc.want)
+			}
+			if om := kit.Omitted(); len(om) != tc.left {
+				t.Errorf("omitted = %v, want %d", om, tc.left)
+			}
+		})
+	}
+	t.Run("the instruction budget", func(t *testing.T) {
+		opts := agentkit.WithAgentsMD(project, agentsmd.Options{Root: project, Extra: []string{home}})
+		whole := len(defined(t, agentkit.Definition{Parts: both}, opts).Config().Instructions)
+		for n := whole - 80; n <= whole; n++ {
+			if got := len(defined(t, agentkit.Definition{Parts: both}, opts, agentkit.WithInstructionBudget(int64(n))).Config().Instructions); got > n {
+				t.Fatalf("%d bytes under a budget of %d", got, n)
+			}
+		}
+	})
+}
+
+// A definition's list of skills is closed: one learned later is there only
+// for an agent that has them all, and one it lacks is named to it nowhere.
+func TestASkillLearnedLaterDoesNotSlipIn(t *testing.T) {
+	root := t.TempDir()
+	skills := agentkit.WithSkills(skillDir(t, root, "digging", "how to dig", "dig"))
+	writeFile(t, filepath.Join(root, "broken", "SKILL.md"), "no frontmatter")
+	closed := defined(t, agentkit.Definition{Skills: []string{"digging"}}, skills)
+	open := defined(t, agentkit.Definition{Skills: []string{agentkit.AllSkills}}, skills)
+	if om := closed.Omitted(); len(om) != 0 {
+		t.Errorf("omitted = %v, want no word of a skill the agent does not have", om)
+	}
+	skillDir(t, root, "learned", "since", "new")
+	for _, kit := range []*agentkit.Kit{closed, open} {
+		if err := kit.ReloadSkills(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if a, b := closed.Config().Instructions, open.Config().Instructions; strings.Contains(a, "learned") || !strings.Contains(b, "learned") {
+		t.Errorf("after a reload the closed list shows %q, the open one %q", a, b)
+	}
+	if _, err := skillTool(t, closed).Execute(t.Context(), agenttool.Call{ID: "c", Args: []byte(`{"name":"learned"}`)}); err == nil {
+		t.Error("the agent read a skill it does not have")
+	}
+}

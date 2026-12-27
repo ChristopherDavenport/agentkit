@@ -1819,6 +1819,32 @@ recorded in no session of its own holds apart from its parent (the
 childCfg.BeforeTurn = agentturn.ChainBeforeTurn(markRun, childCfg.BeforeTurn, kit.MemoryNote)
 ```
 
+## One agent of several: `WithDefinition`
+
+`WithDefinition` sets no field: it takes from the other options what the
+definition does not name, before they are acted on. By hand it is passing
+fewer options:
+
+- `Name`, `Description` and `Instructions` are the definition's, and
+  `MaxTurns` the lower of its bound and the host's.
+- `WithPart`: the parts named, and no others. `WithAgentsMD`: one part for
+  the project's files, `agentsmd.Chain` without `Extra`, and one for the
+  person's, `Extra` alone, each `agentsmd.Render` of its own.
+- `WithSkills`: the discovered catalogue with the skills named, by
+  `ListedName`, and no word of the others.
+- `WithMemory`: the scopes named. `agentmemory.Tools` needs one to write, so
+  over scopes to read alone the kit builds the set over them and leaves out
+  `agentmemory.WriteTools`, with a usage paragraph of its own, since
+  `agentmemory.Usage` tells the model to write. The options of
+  `WithMemoryRender` and `WithMemoryTools` that `agentmemory.Tools` refuses
+  over those scopes are left out.
+- `WithDeferredMCP`: the servers named, and those a tool named is of.
+- `ToolProvider`: a filter ahead of `WithToolFilter`'s that keeps the tools
+  named and those of a server named.
+
+Without a definition, `WithMemory` over read scopes alone
+(`WithMemoryReadScopes`) is built the same way.
+
 ## What the kit does that no line here covers
 
 Eleven things, all outside `agentturn.Config`:

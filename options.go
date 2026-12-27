@@ -109,6 +109,10 @@ type settings struct {
 	deferTools []deferred
 	mcp        []mcpDial
 	mcpStderr  io.Writer
+	// definition is WithDefinition's, nil without it, and missedTools the
+	// tools it names that no source has offered so far.
+	definition  *Definition
+	missedTools func() []string
 	// mcpConnectFailure is WithMCPConnectFailure's function.
 	mcpConnectFailure func(MCPConnectError) error
 	// deferredMCP is WithDeferredMCP's servers.
@@ -797,8 +801,8 @@ func WithMemory(store agentmemory.Store, scopes ...agentmemory.Scope) Option {
 // with [agentmemory.WithReadScopes] naming these, so memory_search
 // reaches what the block omitted from them and the writers refuse them.
 //
-// At least one scope must stay writable, since agentmemory's tools
-// cannot be built over none; [New] fails otherwise. It has no effect
+// With no scope left to write the model has memory_search, and memory_read
+// as [WithMemory] offers it, and no tool that writes. It has no effect
 // without [WithMemory]. Several calls accumulate.
 func WithMemoryReadScopes(scopes ...agentmemory.Scope) Option {
 	return func(s *settings) { s.memRead = append(s.memRead, scopes...) }
@@ -873,7 +877,7 @@ func (s *settings) readScopes() []agentmemory.Scope {
 // and then the product's [WithMemoryTools].
 func (s *settings) memToolOptions() []agentmemory.ToolOption {
 	var opts []agentmemory.ToolOption
-	if read := s.readScopes(); len(read) > 0 {
+	if read := s.readScopes(); len(read) > 0 && len(s.writableScopes()) > 0 {
 		opts = append(opts, agentmemory.WithReadScopes(read...))
 	}
 	opts = append(opts, agentmemory.WithIndexScopesOf(s.memRender...))

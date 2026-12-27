@@ -199,6 +199,27 @@ lists each tool with its label once, which is how a product names the
 libraries' tools to a policy whose default asks. The kit does not allow
 them itself: whether a library's tool runs unasked is a decision.
 
+## Several agents of one host
+
+`WithDefinition(d)` builds one agent out of what the other options say
+the host has. A `Definition` is a plain value: its name, prompt, the
+parts it is shown, its tools, skills and MCP servers by name, its memory
+scopes. What it leaves out it does not have, and a name the host lacks is
+an error from `New`:
+
+```go
+lead, err := agentkit.New(ctx, append(host, agentkit.WithDefinition(primary), agentkit.WithSession(store, header))...)
+helper, err := agentkit.New(ctx, append(host, agentkit.WithDefinition(support), agentkit.WithRecorder(lead.Recorder()))...)
+childCtx, err := helper.StartChild(ctx, agentsession.NewSpawnID())
+```
+
+Each kit has its own prompt, catalogue, memory block and compaction, and
+one kit serves many contexts, each folding on its own. They share a
+connected server with `WithMCPRemote`, and one session, in which each run
+is recorded with its own kit's parts. `d.Within(maker)` is the narrower of
+two definitions: what an agent may give one it makes, settled before `New`,
+which never asks who is asking. A definition holds no permission.
+
 ## What it also exposes
 
 A front needs things a `Config` cannot carry: `kit.Engine()` for

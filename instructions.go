@@ -146,6 +146,9 @@ func group(id string) string {
 	if id == PartMCP || strings.HasPrefix(id, PartMCP+":") {
 		return PartMCP
 	}
+	if id == PartAgentsMDPerson {
+		return agentsmd.PartID
+	}
 	return id
 }
 
@@ -206,6 +209,9 @@ func skillPart(s *settings, withTool bool) (*agentskill.Catalog, Part, []Omissio
 		return nil, Part{}, nil, fmt.Errorf("agentkit: discovering skills: %w", err)
 	}
 
+	if s.definition != nil {
+		cat = definedCatalogue(cat, s.definition)
+	}
 	text := catalogueText(cat, withTool)
 
 	listed := map[*agentskill.Skill]bool{}
@@ -258,6 +264,28 @@ func filterCatalogue(ctx context.Context, cat *agentskill.Catalog, keep func(con
 	for _, sk := range cat.Skills {
 		if keep(ctx, *sk) {
 			out.Skills = append(out.Skills, sk)
+		}
+	}
+	return out
+}
+
+// definedCatalogue is cat with the skills d names alone, and what cat says
+// of those: a skill the agent does not have is not named to it.
+func definedCatalogue(cat *agentskill.Catalog, d *Definition) *agentskill.Catalog {
+	if slices.Contains(d.Skills, AllSkills) {
+		return cat
+	}
+	out := &agentskill.Catalog{Problems: map[string][]agentskill.Problem{}}
+	at := map[string]bool{}
+	for _, sk := range cat.Skills {
+		if slices.Contains(d.Skills, sk.ListedName()) {
+			out.Skills, at[sk.Location] = append(out.Skills, sk), true
+			out.Problems[sk.Location] = cat.Problems[sk.Location]
+		}
+	}
+	for _, sk := range cat.Shadowed {
+		if at[sk.ShadowedBy] {
+			out.Shadowed = append(out.Shadowed, sk)
 		}
 	}
 	return out
@@ -319,7 +347,7 @@ func unlistedReason(sk *agentskill.Skill, problems []agentskill.Problem) string 
 // is the mark [droppedRender] reads in a session's record after a
 // restart.
 func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, man agentmemory.Manifest, omitted []Omission, dropped bool, err error) {
-	usage := agentmemory.Usage(s.memToolOptions()...)
+	usage := s.memoryUsage()
 	if archive := s.archiveScopes(); len(archive) > 0 {
 		usage += " " + archiveNote(archive)
 	}
@@ -401,6 +429,21 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 	return group, man, omitted, dropped, nil
 }
 
+// memoryUsage is [agentmemory.Usage] for the tools the scopes have. That
+// paragraph tells the model to write, so with scopes to read alone it is
+// one of the kit's.
+func (s *settings) memoryUsage() string {
+	usage := agentmemory.Usage(s.memToolOptions()...)
+	if len(s.writableScopes()) > 0 {
+		return usage
+	}
+	find := agentmemory.SearchTool
+	if strings.Contains(usage, agentmemory.ReadTool) {
+		find += ", or by name with " + agentmemory.ReadTool
+	}
+	return "The Memory block is what is remembered between sessions, rendered from the memory store at the start of each turn; it is not part of the conversation. You can read it and not change it. Entries the block omits, and any entry you want to read whole, are reachable with " + find + "; the results stay in the conversation, so read what you need."
+}
+
 // omittedSizes is the size of each omitted entry's part by its part ID,
 // as agentsession means an omitted part's size: the bytes the part would
 // have added, its text as [agentmemory.EntryPartFor] renders it under
@@ -478,7 +521,7 @@ func checkPartIDs(parts []productPart) error {
 		switch {
 		case p.id == "":
 			return errors.New("agentkit: WithPart needs an id")
-		case p.id == PartProduct || p.id == PartSkills || p.id == agentsmd.PartID || p.id == PartToolSearch || group(p.id) == PartMemory || group(p.id) == PartMCP:
+		case p.id == PartProduct || p.id == PartSkills || group(p.id) == agentsmd.PartID || p.id == PartToolSearch || group(p.id) == PartMemory || group(p.id) == PartMCP:
 			return fmt.Errorf("agentkit: WithPart %q names a part the kit composes", p.id)
 		case seen[p.id]:
 			return fmt.Errorf("agentkit: WithPart %q is given twice", p.id)
