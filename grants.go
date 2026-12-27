@@ -166,7 +166,7 @@ type skillGrants struct {
 
 // childScopes is the grant scopes of the child agents run under each
 // scope, recorded when the child's run context is made,
-// [Kit.childContext], whenever the kit has an engine, whether or not the
+// [Kit.childContext], whether or not the
 // child reads a skill and whether or not the kit has skill grants: a
 // front may grant under a child's scope too, so [Kit.RevokeSkillGrants]
 // ends them with their conversation, a grandchild's is reached through a

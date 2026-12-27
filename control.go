@@ -370,10 +370,8 @@ var ErrNoCompaction = errors.New("agentkit: no compaction is configured, so ther
 // A later Compact before that request replaces the instructions. It
 // returns [ErrNoCompaction] without a compaction transform. The
 // transform is the one of the Control's conversation, [Kit.GrantScope]
-// of ctx under [Control.RunContext]: its own, when
-// [Kit.SetCompactionBudgetFor] gave it a budget, else the kit's, which
-// every conversation with no budget of its own shares, so the next
-// request of any of those takes the fold.
+// of ctx under [Control.RunContext], so no other conversation's request
+// takes the fold.
 func (c *Control) Compact(ctx context.Context, instructions string) error {
 	return c.kit.compactNext(c.RunContext(ctx), instructions)
 }

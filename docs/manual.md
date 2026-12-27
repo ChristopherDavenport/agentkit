@@ -43,7 +43,7 @@ and no fold is recorded.
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
-| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; a conversation given a budget of its own (`Kit.SetCompactionBudgetFor`) folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)` — see below |
+| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; each conversation folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)`, at its own budget (`Kit.SetCompactionBudgetFor`) or the kit-wide one — see below |
 | `Tasks`, `KeepTasksOnAbort`, `FrameLateResult` | `WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame` | assign them; the kit copies them through (experimental, agenttool RFC 0002) |
 | `RedeliverLate` | `WithTasks` with a session | `rec.Redeliver`, so a late result queued without a run is recorded first; without a session the kit leaves it nil, and the agent queues it with `Agent.Redeliver` |
 | `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
@@ -1406,36 +1406,42 @@ if sess != nil { // the session WithSession or WithResumedSession opened
 	}
 	opts = append(opts, failed...)
 }
-t := compact.NewLocal(summariser, opts...) // WithCompaction: model; WithCompactionModel: its model
-t = compact.New(compactor, opts...)        // WithCompactor
-// Kit.SetCompactionBudget(n) is t.SetBudget(n), ErrNoCompaction without t.
-// Kit.SetCompactionBudgetFor(scope, n): the conversation's own transform,
-// the last 1024 conversations given one.
-own := map[string]*compact.Transform{} // bounded, under a lock
-// Kit.ClearCompactionBudgetFor(scope) is delete(own, scope).
-setFor := func(scope string, n int) {
-	if o, ok := own[scope]; ok {
-		o.SetBudget(n)
-		return
-	}
-	o := compact.NewLocal(summariser, opts...) // or compact.New(compactor, opts...)
-	o.SetBudget(n)
-	own[scope] = o
+build := func() *compact.Transform {
+	return compact.NewLocal(summariser, opts...) // WithCompaction: model; WithCompactionModel: its model
+	// or compact.New(compactor, opts...) for WithCompactor
 }
+// A transform remembers the fold of one transcript, so each conversation
+// has its own: the last 1024 to make a model call, bounded, under a lock.
+folders := map[string]*compact.Transform{}
+budgets := map[string]int{} // Kit.SetCompactionBudgetFor(scope, n), bounded too
+var all *int                // Kit.SetCompactionBudget(n)
+// Kit.ClearCompactionBudgetFor(scope) deletes scope from both.
 // parentOf is the product's own child→parent map, filled where it runs
 // a child under a scope of its own (the kit keeps the same links
 // unexported).
 parents := map[string]string{} // under the same lock
 parentOf := func(scope string) (string, bool) { p, ok := parents[scope]; return p, ok }
 transformOf := func(ctx context.Context) *compact.Transform {
-	// The scope, then each scope a child's is linked under (childRun's
-	// link), so a child folds through its conversation's own transform.
+	// The nearest transform and the nearest budget, from the scope up the
+	// scopes a child's is linked under. A child the host starts is given a
+	// transform when its context is made; one that is a call of its
+	// conversation, a fork among them, folds through its conversation's.
+	at, budget := "", all
 	for scope, ok := scopeOf(ctx), true; ok; scope, ok = parentOf(scope) {
-		if o, ok := own[scope]; ok {
-			return o
+		if _, has := folders[at]; !has {
+			at = scope
+		}
+		if n, own := budgets[scope]; own && budget == all {
+			budget = &n
 		}
 	}
-	return t
+	if folders[at] == nil {
+		folders[at] = build()
+	}
+	if budget != nil {
+		folders[at].SetBudget(*budget)
+	}
+	return folders[at]
 }
 cfg.Transform = agentturn.ChainTransform(yours, func(ctx context.Context, tr agentturn.Transcript) (agentturn.Transcript, error) {
 	return transformOf(ctx).Transform(ctx, tr)
@@ -1449,23 +1455,16 @@ for, `agentturn.RequestFromContext`, so a host that switches the
 agent's model with `Agent.SetConfig` has the next summary asked of the
 new one; a `compact.WithModel` of the product's wins over it in either
 order, and a compactor's request names a model as a summary's does.
-`Kit.SetCompactionBudget(n)` is `t.SetBudget(n)`: from the next call,
-a fold in flight keeping the budget it began with, the transform
-keeping its fold memory, 0 no budget. It is the budget of every
-conversation with none of its own. `Kit.SetCompactionBudgetFor(scope,
-n)` gives the conversation of grant scope `scope` (`Kit.GrantScope`)
-a budget of its own, through a transform of its own: agentturn's
-transform takes one budget, and a transform per conversation is what
-`compact.Transform`'s doc asks for anyway. The first one costs the
-conversation the fold the shared transform remembered for it, so its
-next fold summarises its older part whole; later ones are that
-transform's `SetBudget`. Past the last 1024 conversations given one,
-a conversation is back on `t`, and `Kit.ClearCompactionBudgetFor(scope)`
-(`delete(own, scope)`) puts it back on `t` at once, its own transform
-and what it remembered dropped. `Control.Compact` asks the
-conversation's transform to fold, so a conversation's own budget is set
-before its first run: a `Compact` asked of it before then stays with
-`t`, and another conversation's next request takes the fold. The kit writes no entry for the
+Each conversation, by its grant scope (`Kit.GrantScope`), folds through
+a transform of its own, as `compact.Transform`'s doc asks: one shared by
+two would forget the fold of each at the other's.
+`Kit.SetCompactionBudget(n)` is the budget of every conversation with
+none of its own, from its next call, a fold in flight keeping the budget
+it began with and each transform its fold memory, 0 no budget.
+`Kit.SetCompactionBudgetFor(scope, n)` gives the conversation of grant
+scope `scope` one of its own, which the children it runs fold under too.
+`Kit.ClearCompactionBudgetFor(scope)` lets go of the budget and of what
+the transform remembered, for a conversation that ends. The kit writes no entry for the
 change; the host records its own setting, and each fold's `fold` member
 carries `budget` and `model` (`compact.Fold.Budget`, `Fold.Model`),
 which `rec.Fold` writes from the fold `fold` passes it unchanged. `compact.WithOnFold` adds a
@@ -1482,8 +1481,7 @@ When to use which: pin the conversations that stay on one model, such
 as A2A callers served on the model they started with, with
 `SetCompactionBudgetFor` at their first run, and clear it when the
 conversation ends; keep the conversation whose model the host switches,
-the person's, on `SetCompactionBudget`, whose transform keeps that
-conversation's fold across the switch:
+the person's, on `SetCompactionBudget`:
 
 ```go
 // Each caller's run, under its recorder (ContextWithRecorder).

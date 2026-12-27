@@ -181,7 +181,7 @@ type Kit struct {
 	// childSeq numbers the scopes of child agents run with no recording.
 	childSeq atomic.Uint64
 	// scopes is the registry of child agents' grant scopes, linked under
-	// their conversation's whenever the kit has an engine, which
+	// their conversation's, which
 	// RevokeSkillGrants ends with the conversation.
 	scopes childScopes
 
@@ -339,17 +339,17 @@ type Kit struct {
 	// ChildConfig made, under a held Refresh; see Kit.childInstructions.
 	heldChild func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender
 
-	// compact is the compaction transform the kit built, nil without
-	// one, which folds for every conversation with no budget of its own;
-	// Control.Compact asks it to fold. newCompact builds another with
-	// the same options at a budget, and ownCompact, guarded by cmu, is
-	// the transform of each conversation given a budget of its own by
-	// [Kit.SetCompactionBudgetFor], keyed by [Kit.GrantScope], the last
-	// renderedRuns given one.
-	compact    *compact.Transform
-	newCompact func(budget int) *compact.Transform
+	// newCompact builds a compaction transform with the kit's options,
+	// nil without compaction. A transform remembers the fold of one
+	// transcript, so there is one for each conversation, folders, keyed by
+	// [Kit.GrantScope]. budgets are [Kit.SetCompactionBudgetFor]'s, keyed
+	// the same way, and allBudget [Kit.SetCompactionBudget]'s, nil until
+	// it is called. cmu guards them.
+	newCompact func() *compact.Transform
 	cmu        sync.Mutex
-	ownCompact bounded[*compact.Transform]
+	folders    bounded[*compact.Transform]
+	budgets    bounded[int]
+	allBudget  *int
 
 	// recmu guards recorded, the manifest last written to each session
 	// and the entry that holds it, keyed by the session's ID, and is held
@@ -1939,7 +1939,7 @@ func (k *Kit) buildHooks(s *settings) {
 		// options, so a restart does not ask again for the summary that
 		// failed before it.
 		opts = append(append(opts, s.compactOpts...), k.failedFold...)
-		build := func() *compact.Transform {
+		k.newCompact = func() *compact.Transform {
 			if s.compactor != nil {
 				return compact.New(s.compactor, opts...)
 			}
@@ -1949,15 +1949,6 @@ func (k *Kit) buildHooks(s *settings) {
 			}
 			return compact.NewLocal(model, opts...)
 		}
-		k.compact = build()
-		k.newCompact = func(budget int) *compact.Transform {
-			t := build()
-			t.SetBudget(budget)
-			return t
-		}
-		// Each call folds through its conversation's transform: its own,
-		// when Kit.SetCompactionBudgetFor gave it a budget, else the
-		// kit's.
 		transforms = append(transforms, func(ctx context.Context, tr agentturn.Transcript) (agentturn.Transcript, error) {
 			return k.compactionOf(ctx).Transform(ctx, tr)
 		})
@@ -1968,7 +1959,7 @@ func (k *Kit) buildHooks(s *settings) {
 // compactNext asks the compaction transform of the conversation on ctx
 // to fold on its next call, [Control.Compact].
 func (k *Kit) compactNext(ctx context.Context, instructions string) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
 	k.compactionOf(ctx).FoldNext(instructions)
@@ -1976,11 +1967,13 @@ func (k *Kit) compactNext(ctx context.Context, instructions string) error {
 }
 
 // compactionOf is the compaction transform of the conversation on ctx,
-// [Kit.GrantScope]: the one a budget of its own gave it, else the
-// kit's. A child agent's scope with none of its own takes its
-// conversation's, through the link [Kit.childRun] made from the child's
-// scope to its parent's, as it takes the kit's without one. The kit
-// has compaction.
+// [Kit.GrantScope], under its budget now. A child agent that is a call of
+// its conversation, [WithChildAgent]'s or a fork, folds through its
+// conversation's transform, whose fold a fork's transcript begins with,
+// unless it was given a budget of its own; one the host started,
+// [Kit.StartChild], is a conversation with a transform of its own,
+// [Kit.foldsApart]. Either takes the budget of the nearest scope it is
+// linked under that has one, else the kit's. The kit has compaction.
 func (k *Kit) compactionOf(ctx context.Context) *compact.Transform {
 	scopes := []string{k.GrantScope(ctx)}
 	for {
@@ -1992,35 +1985,68 @@ func (k *Kit) compactionOf(ctx context.Context) *compact.Transform {
 	}
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
+	at := len(scopes) - 1
+	if i := slices.IndexFunc(scopes, func(s string) bool { _, ok := k.folders.get(s); return ok }); i >= 0 {
+		at = i
+	}
+	t := k.folderLocked(scopes[at])
+	budget := k.allBudget
 	for _, scope := range scopes {
-		if t, ok := k.ownCompact.get(scope); ok {
-			return t
+		if own, ok := k.budgets.get(scope); ok {
+			k.budgets.put(scope, own)
+			budget = &own
+			break
 		}
 	}
-	return k.compact
+	if budget != nil {
+		t.SetBudget(*budget)
+	}
+	return t
+}
+
+// folderLocked is the transform kept for scope, built when there is none.
+// It is put again, so the conversations that go on are the ones kept. The
+// caller holds cmu.
+func (k *Kit) folderLocked(scope string) *compact.Transform {
+	t, ok := k.folders.get(scope)
+	if !ok {
+		t = k.newCompact()
+	}
+	k.folders.put(scope, t)
+	return t
+}
+
+// foldsApart gives the conversation of ctx, a child the host started, a
+// transform of its own rather than its parent's.
+func (k *Kit) foldsApart(ctx context.Context) {
+	if k.newCompact == nil {
+		return
+	}
+	k.cmu.Lock()
+	defer k.cmu.Unlock()
+	k.folderLocked(k.GrantScope(ctx))
 }
 
 // SetCompactionBudget changes the budget of the kit's compaction, the
 // tokens [WithCompaction] or [WithCompactor] was given, while the
-// conversation goes on: [compact.Transform.SetBudget] on the kit's
-// transform, from its next call. A fold in flight keeps the budget it
-// began with, and the transform keeps the fold it made and the failed
-// fold it backs off from. 0 or less is no budget: only a fold asked
-// for, [Control.Compact] or the loop's retry after a context-length
-// refusal, is made. A host that sizes the budget from the model's
-// context window calls it when it switches the agent's model; the kit
-// does not know a model's window. The kit writes no entry for the
-// change, which is the host's setting to record; each fold's record
-// carries the budget it was made under. It is the budget of every
-// conversation the kit serves that has none of its own,
-// [Kit.SetCompactionBudgetFor]: the person's and an A2A caller's
-// alike, until one is given its own. Without compaction it returns
-// [ErrNoCompaction].
+// conversations go on: from the next call of every conversation that has
+// no budget of its own, [Kit.SetCompactionBudgetFor], and is under none
+// that has. A fold in flight keeps the budget it began with, and each
+// conversation keeps the fold it made and the failed fold it backs off
+// from. 0 or less is no budget: only a fold asked for, [Control.Compact]
+// or the loop's retry after a context-length refusal, is made. A host that
+// sizes the budget from the model's context window calls it when it
+// switches the agent's model; the kit does not know a model's window. The
+// kit writes no entry for the change, which is the host's setting to
+// record; each fold's record carries the budget it was made under. Without
+// compaction it returns [ErrNoCompaction].
 func (k *Kit) SetCompactionBudget(tokens int) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
-	k.compact.SetBudget(tokens)
+	k.cmu.Lock()
+	defer k.cmu.Unlock()
+	k.allBudget = &tokens
 	return nil
 }
 
@@ -2032,69 +2058,53 @@ func (k *Kit) SetCompactionBudget(tokens int) error {
 // model with another context window. 0 or less is no budget, as for
 // SetCompactionBudget: only a fold asked for is made.
 //
-// The first budget given a conversation gives it a compaction transform
-// of its own, built with the kit's options, so its folds no longer
-// share the kit's transform's memory of one fold: the next fold over
-// its budget summarises the older part of the transcript whole, since
-// the transform remembers no fold the kit's made for it, and from then
-// on the transform keeps its folds. A later budget for it is that
-// transform's [compact.Transform.SetBudget]. A fold in flight keeps
-// the budget it began with, under any of the three calls, and each
-// fold's record carries the budget its conversation's transform made
-// it under. A child agent run under a grant scope of its own,
-// [WithChildAgent] or [Kit.StartChild], whose config carries the kit's
-// Transform folds through its conversation's transform unless it is
-// given a budget of its own. [Control.Compact] asks the transform of its own
-// conversation to fold, so a conversation's own budget is set before
-// its first run: a Compact asked of it before then stays with the kit's
-// transform, and the next request of another conversation on it takes
-// the fold.
+// A fold in flight keeps the budget it began with, and each fold's record
+// carries the budget it was made under. A child agent run under the
+// conversation, [WithChildAgent] or [Kit.StartChild], whose config carries
+// the kit's Transform, folds under its conversation's budget unless it is
+// given one of its own.
 //
-// So a host pins the conversations that stay on one model, an A2A
-// caller's, with SetCompactionBudgetFor at their first run, and keeps
-// the conversation whose model it switches, the person's, on
-// [Kit.SetCompactionBudget], whose transform keeps that conversation's
-// fold across the switch. [Kit.ClearCompactionBudgetFor] returns a
-// conversation to the kit-wide budget and lets its transform go, when
-// it ends. The kit keeps the budgets of the last 1024 conversations
-// given one; a conversation past them, and its transform's memory, goes
-// back to the kit-wide budget, so a front that serves more sets the
-// budget again at each conversation's run. Without compaction it
-// returns [ErrNoCompaction].
+// [Kit.ClearCompactionBudgetFor] returns a conversation to the kit-wide
+// budget. The kit keeps the budgets of the last 1024 conversations given
+// one or folding under one; a conversation past them goes back to the
+// kit-wide budget, so a front that serves more sets the budget again at
+// each conversation's run. Without compaction it returns
+// [ErrNoCompaction].
 func (k *Kit) SetCompactionBudgetFor(scope string, tokens int) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
-	t, ok := k.ownCompact.get(scope)
-	if ok {
-		t.SetBudget(tokens)
-	} else {
-		t = k.newCompact(tokens)
-	}
-	k.ownCompact.put(scope, t)
+	k.budgets.put(scope, tokens)
+	k.folderLocked(scope)
 	return nil
 }
 
 // ClearCompactionBudgetFor returns the conversation whose grant scope is
 // scope to the kit-wide budget, [Kit.SetCompactionBudget], from its
-// next call, and drops the transform [Kit.SetCompactionBudgetFor] gave
-// it, with the fold that transform remembered and a [Control.Compact]
-// asked of it and not yet made: the kit's transform folds for it again,
-// summarising its older part whole at its next fold over the budget. A
-// fold in flight finishes under the transform it began on. A host
-// calls it when the conversation ends, so its transform's summaries
-// are not kept until 1024 other conversations push it out. A scope
-// with no budget of its own is left as it is. Without compaction it
-// returns [ErrNoCompaction].
+// next call, and drops the fold the kit remembers for it and a
+// [Control.Compact] asked of it and not yet made: its next fold over the
+// budget summarises its older part whole. A fold in flight finishes as it
+// began. A host calls it when a conversation ends, whether or not it had a
+// budget of its own, so its summaries are not kept until 1024 other
+// conversations push them out. Without compaction it returns
+// [ErrNoCompaction].
 func (k *Kit) ClearCompactionBudgetFor(scope string) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
+	under := k.scopes.descendants(scope)
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
-	k.ownCompact.delete(scope)
+	k.budgets.delete(scope)
+	k.folders.delete(scope)
+	for _, sc := range under {
+		// One that folded under scope's budget starts from the options'.
+		if _, ok := k.folders.get(sc); ok {
+			k.folders.put(sc, k.newCompact())
+		}
+	}
 	return nil
 }
 
@@ -2881,9 +2891,10 @@ var ErrNoChildRecorder = errors.New("agentkit: no recorder writes the conversati
 // whose header names the parent and the spawn: the foreground session's
 // export embeds its steps, and agentsession.DelegatedWork counts it. The
 // context carries the recorder, the child's session ID for the memory
-// journal, and, when the kit has an engine, a grant scope of the child's
-// own, linked to the conversation's for [Kit.RevokeSkillGrants], as a
-// child [WithChildAgent] runs has. A later pass continues the child
+// journal, and a grant scope of the child's own, linked to the
+// conversation's for [Kit.RevokeSkillGrants], as a child [WithChildAgent]
+// runs has, with an engine or without: each child is a conversation of the
+// kit, with its own fold, held instructions and loaded tools. A later pass continues the child
 // with [Kit.ContinueChild]. The kit that calls it may be another than
 // the one the conversation's agent runs under, a pass's kit built
 // [WithRecorder] the conversation's recorder.
@@ -2903,7 +2914,9 @@ func (k *Kit) StartChild(ctx context.Context, spawnID string) (context.Context, 
 	if err != nil {
 		return ctx, fmt.Errorf("agentkit: starting child %s: %w", spawnID, err)
 	}
-	return k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false), nil
+	cctx = k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false)
+	k.foldsApart(cctx)
+	return cctx, nil
 }
 
 // ContinueChild gives the context for a child [Kit.StartChild] started,
@@ -2922,7 +2935,9 @@ func (k *Kit) ContinueChild(ctx context.Context, spawnID string) (context.Contex
 	if err != nil {
 		return ctx, fmt.Errorf("agentkit: continuing child %s: %w", spawnID, err)
 	}
-	return k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false), nil
+	cctx = k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false)
+	k.foldsApart(cctx)
+	return cctx, nil
 }
 
 // AttachChild subscribes the recorder of each run's context to a, the
@@ -4167,9 +4182,6 @@ func (k *Kit) RevokeSkillGrants(ctx context.Context) (int, error) {
 // that is granting in a child's scope is not half undone. It returns the
 // number of rules the engine removed.
 func (k *Kit) endChildren(ctx context.Context) int {
-	if k.engine == nil {
-		return 0
-	}
 	scope := k.GrantScope(ctx)
 	if k.grants != nil {
 		k.grants.gmu.Lock()
@@ -4181,6 +4193,9 @@ func (k *Kit) endChildren(ctx context.Context) int {
 	}
 	n := 0
 	for _, child := range children {
+		if k.engine == nil {
+			break
+		}
 		n += k.engine.RevokeScope(agentpolicy.ContextWithGrantScope(ctx, child))
 	}
 	return n

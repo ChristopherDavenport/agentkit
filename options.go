@@ -1283,8 +1283,8 @@ func WithDeferredTools(fn func(*Kit) []agenttool.Tool) Option {
 // session names the child's. With [WithMemory] as well, the same
 // context carries the child's session ID under
 // [agentmemory.WithSession], which is the key the memory journal
-// reads: a memory the child saves names the child's session. When the
-// kit has an engine the run context also carries a grant scope of the
+// reads: a memory the child saves names the child's session. The run
+// context also carries a grant scope of the
 // child's own, under its conversation's, [agentpolicy.ContextWithGrantScope]:
 // the child's session ID, or the call's ID and a number without a
 // recording, which the kit records as the conversation's child, so
@@ -1924,7 +1924,7 @@ func (k *Kit) endChildCall(c *childCall) {
 	c.mu.Lock()
 	parent, scope, ok := c.over()
 	c.mu.Unlock()
-	if !ok || k.engine == nil {
+	if !ok {
 		return
 	}
 	if k.scopes.unlink(parent, scope, k.holdsNoSet) && k.grants != nil {
@@ -1937,6 +1937,9 @@ func (k *Kit) endChildCall(c *childCall) {
 // unscoped ones are read on both sides, so a set activated between the
 // reads reads as held.
 func (k *Kit) holdsNoSet(scope string) bool {
+	if k.engine == nil {
+		return true
+	}
 	none := agentpolicy.ContextWithGrantScope(context.Background(), "")
 	before := len(k.engine.GrantsFor(none))
 	under := len(k.engine.GrantsFor(agentpolicy.ContextWithGrantScope(context.Background(), scope)))
@@ -1958,7 +1961,7 @@ func (k *Kit) childRecord(ctx context.Context, call agenttool.Call, cfg agenttur
 // puts the child's session ID on the context under the session
 // package's key, and, with memory configured, the same ID under
 // agentmemory's, since the memory journal reads its own key and neither
-// package imports the other. When the kit has an engine the child run
+// package imports the other. The child run
 // also has a grant scope of its own, under its conversation's,
 // [agentpolicy.ContextWithGrantScope]: the child's session ID, or the
 // call's with a number of the kit's without a recording, so a set
@@ -1978,7 +1981,7 @@ func (k *Kit) childContext(share bool) func(ctx context.Context, callID string) 
 			ctx = rec.ChildContext(ctx, callID)
 		}
 		out := k.childRun(parentCtx, ctx, rec, callID, share)
-		if c, ok := parentCtx.Value(childCallKey{}).(*childCall); ok && !share && k.engine != nil {
+		if c, ok := parentCtx.Value(childCallKey{}).(*childCall); ok && !share {
 			c.claim(k.GrantScope(parentCtx), agentpolicy.GrantScopeFromContext(out))
 		}
 		return out
@@ -1987,7 +1990,7 @@ func (k *Kit) childContext(share bool) func(ctx context.Context, callID string) 
 
 // childRun is what the kit adds to a child's run context ctx, made from
 // parentCtx by rec, or by no recorder: the child's session ID under
-// agentmemory's key, and with an engine a grant scope of its own, as
+// agentmemory's key, and a grant scope of its own, as
 // [Kit.childContext] says, or the conversation's under share,
 // [ShareGrantScope], linked to nothing. name stands for the child in the
 // scope when no session names it.
@@ -2000,9 +2003,6 @@ func (k *Kit) childRun(parentCtx, ctx context.Context, rec *session.Recorder, na
 		if k.memory {
 			ctx = agentmemory.WithSession(ctx, id)
 		}
-	}
-	if k.engine == nil {
-		return ctx
 	}
 	parent := k.GrantScope(parentCtx)
 	if share {

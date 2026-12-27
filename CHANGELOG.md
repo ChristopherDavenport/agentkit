@@ -16,6 +16,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `WithRecorder` on another's was recorded as one string, and its memory
   entries' trust was lost, unless `PartsFrom` had named the kit when the
   recorder was opened.
+- Changed: each conversation of a kit folds through a compaction
+  transform of its own. They shared one, which remembers one fold, so two
+  conversations taking turns each summarised its older part again at
+  almost every turn (5 folds in 8 turns where one alone makes 2), and a
+  `Control.Compact` could fold another's request. A child agent that is a
+  call of its conversation, a fork among them, still folds through its
+  conversation's. `SetCompactionBudget` reaches every conversation with no
+  budget of its own, and `ClearCompactionBudgetFor` lets go of an ended
+  one, budget or none.
+- Fixed: `StartChild` and `ContinueChild` give the child a grant scope of
+  its own on a kit without a policy engine too. Under `WithRecorder` every
+  child of such a kit had the recorder's, and so shared the tools it had
+  loaded, its folds and the offer of `memory_read`.
 - Fixed: two conversations of one kit that rendered different
   instructions at once could each be recorded as one string.
 - Changed: a kit stops offering the tools of an MCP server somebody else
