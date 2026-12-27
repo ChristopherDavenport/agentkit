@@ -39,12 +39,15 @@ import (
 // sends.
 //
 // The entries come from [agentmemory.SnapshotURI], read again wherever the kit
-// reads a store again, and are held to what a store takes: a snapshot with a
-// name, an entry or a size no store would hold is refused whole. When a later
-// read fails, or takes longer than a few seconds, the agent goes on with the
-// last good one, and is told once, by [Kit.MemoryNote], that it may be out of
-// date; [WithMemoryStale] tells the host. A server that ends is started again
-// when opts have [mcpclient.WithReconnect].
+// reads a store again, and are held to what a store takes. An entry whose name,
+// size or form no store would take, one a person edited past the limit among
+// them, is left out of the block, which says how many are. A snapshot whose
+// scopes are at fault, with an entry of another scope or two of one name, is
+// refused whole. When a later read fails, or takes longer than a few seconds,
+// the agent goes on with the last good one, and is told once, by
+// [Kit.MemoryNote], that it may be out of date. [WithMemoryFault] tells the host
+// of each. A server that ends is started again when opts have
+// [mcpclient.WithReconnect].
 //
 // Each write carries its session, and a memory_save or a memory_forget the
 // hash of the entry as the model was shown it ([agentmemory.CallMeta]), so the
@@ -58,18 +61,20 @@ func WithMemoryServer(t sdk.Transport, scopes []agentmemory.Scope, opts ...mcpcl
 	}
 }
 
-// WithMemoryStale has fn called when [WithMemoryServer]'s server could not be
-// read and the agents go on with what it last gave: once, with the error, for
-// each time that begins. It is called on a run's goroutine.
-func WithMemoryStale(fn func(error)) Option {
-	return func(s *settings) { s.memStale = fn }
+// WithMemoryFault has fn called with what is wrong with what
+// [WithMemoryServer]'s server gives: that it could not be read, so the agents
+// go on with what it last gave, once for each time that begins, and which
+// entries are left out of the memory and why, once for each change of which
+// they are. It is called on New's goroutine or a run's.
+func WithMemoryFault(fn func(error)) Option {
+	return func(s *settings) { s.memFault = fn }
 }
 
 // memoryReadTimeout bounds one read of a snapshot, which every turn waits for.
 var memoryReadTimeout = 5 * time.Second
 
 // servedMemory is the store of [WithMemoryServer] as the kit reads it, a
-// snapshot at a time, [settings.memorySnapshot]. MemStore is New's, which the
+// snapshot at a time, [settings.readMemory]. MemStore is New's, which the
 // tools' definitions are made of.
 type servedMemory struct {
 	*agentmemory.MemStore
@@ -79,13 +84,30 @@ type servedMemory struct {
 	mu sync.Mutex
 	// last is the last good snapshot, and turn the run's turn it was read or
 	// kept for, which reads no other.
-	last *agentmemory.MemStore
+	last *memorySnapshot
 	turn string
 	// stale is set while the last read failed, outages counts how often that
 	// began, and told is the outage each conversation was told of last.
 	stale   bool
 	outages int
 	told    bounded[int]
+}
+
+// memorySnapshot is a snapshot of the scopes the agent has, as a store.
+type memorySnapshot struct {
+	*agentmemory.MemStore
+	// left are the entries left out, by part ID, whose names may be the
+	// server's own words, and why says what is wrong with each.
+	left map[string]bool
+	why  error
+}
+
+// leftOut is what the model is told of the entries left out: how many.
+func (m *memorySnapshot) leftOut() string {
+	if len(m.left) == 1 {
+		return "1 entry is left out, since a memory store would not take it as it stands."
+	}
+	return fmt.Sprintf("%d entries are left out, since a memory store would not take them as they stand.", len(m.left))
 }
 
 func (m *servedMemory) errorf(format string, args ...any) error {
@@ -112,10 +134,10 @@ func (k *Kit) dialMemory(ctx context.Context, s *settings) error {
 		return err
 	}
 	m.remote, k.memServed = remote, m
-	if _, err := s.memorySnapshot(ctx); err != nil {
+	if _, err := s.readMemory(ctx); err != nil {
 		return err
 	}
-	m.MemStore = m.last
+	m.MemStore = m.last.MemStore
 	s.memTools = append(s.memTools, agentmemory.WithRead())
 	if a := s.archiveScopes(); len(a) > 0 {
 		s.memTools = append(s.memTools, agentmemory.WithInsert(a...))
@@ -139,10 +161,10 @@ func sendCallMeta(next sdk.MethodHandler) sdk.MethodHandler {
 	}
 }
 
-// memorySnapshot is the store one render reads: the store itself, or what the
+// readMemory is the store one render reads: the store itself, or what the
 // memory server's entries are at the run's turn, the last known when they
 // cannot be read.
-func (s *settings) memorySnapshot(ctx context.Context) (agentmemory.Store, error) {
+func (s *settings) readMemory(ctx context.Context) (agentmemory.Store, error) {
 	m, ok := s.memStore.(*servedMemory)
 	if !ok {
 		return s.memStore, nil
@@ -162,26 +184,32 @@ func (s *settings) memorySnapshot(ctx context.Context) (agentmemory.Store, error
 		return nil, err
 	}
 	m.mu.Lock()
-	began := err != nil && !m.stale
-	if began {
-		m.outages++
-	}
-	if err == nil {
+	fault := err
+	switch {
+	case err == nil:
+		if last == nil || !maps.Equal(m.last.left, snap.left) {
+			fault = snap.why
+		}
 		m.last = snap
+	case m.stale:
+		fault = nil
+	default:
+		m.outages++
 	}
 	m.turn, m.stale, last = turn, err != nil, m.last
 	m.mu.Unlock()
-	if began && s.memStale != nil {
-		s.memStale(err)
+	if fault != nil && s.memFault != nil {
+		s.memFault(fault)
 	}
 	return last, nil
 }
 
 // read reads a snapshot of the scopes the agent has into a store, which holds
-// each entry to what a store takes. What fails that is refused whole: a name
-// is a heading in the instructions and a word in a note, and the server is not
-// the one to say what stands there.
-func (m *servedMemory) read(ctx context.Context, s *settings) (*agentmemory.MemStore, error) {
+// each entry to what a store takes and leaves out what fails that: a name is a
+// heading in the instructions and a word in a note, and the server is not the
+// one to say what stands there. Scopes that are not as they should be refuse
+// the snapshot whole.
+func (m *servedMemory) read(ctx context.Context, s *settings) (*memorySnapshot, error) {
 	ctx, cancel := context.WithTimeout(ctx, memoryReadTimeout)
 	defer cancel()
 	if state, _ := m.remote.State(); state != mcpclient.StateLive {
@@ -224,14 +252,20 @@ func (m *servedMemory) read(ctx context.Context, s *settings) (*agentmemory.MemS
 			return nil, m.errorf("it serves the scope %q as %q, not to be written; name it in WithMemoryReadScopes", scope, sc.Access)
 		}
 	}
-	store := agentmemory.NewMemStore(agentmemory.WithMaxEntryBytes(snap.MaxEntryBytes))
+	store := &memorySnapshot{MemStore: agentmemory.NewMemStore(agentmemory.WithMaxEntryBytes(snap.MaxEntryBytes)), left: map[string]bool{}}
 	for _, scope := range shown {
+		names := map[string]bool{}
 		for _, e := range served[scope].Entries {
 			if e.Scope != scope {
 				return nil, m.errorf("it gives an entry of %q in the scope %q", e.Scope, scope)
 			}
-			if _, err := store.Put(ctx, e, agentmemory.IfHash("")); err != nil {
-				return nil, m.errorf("an entry no store would hold, or one given twice: %w", err)
+			if names[e.Name] {
+				return nil, m.errorf("it gives the entry %q of the scope %q twice", e.Name, scope)
+			}
+			names[e.Name] = true
+			if _, err := store.Put(ctx, e); err != nil {
+				store.left[agentmemory.PartID(scope, e.Name)] = true
+				store.why = errors.Join(store.why, m.errorf("left out: %w", err))
 			}
 		}
 	}
@@ -251,7 +285,15 @@ func (m *servedMemory) tools(tools []agenttool.Tool) ([]agenttool.Tool, error) {
 			return nil, m.errorf("it offers no %s", t.Name())
 		}
 		remote := theirs[at]
-		flow, _ := agenttool.FlowOf(remote)
+		opts := []agenttool.Option{
+			agenttool.WithAnnotations(agenttool.AnnotationsOf(remote)),
+			agenttool.WithReplay(func(ctx context.Context, args json.RawMessage) agenttool.Replay {
+				return agenttool.ReplayOf(ctx, remote, args)
+			}),
+		}
+		if flow, ok := agenttool.FlowOf(remote); ok {
+			opts = append(opts, agenttool.WithFlow(flow))
+		}
 		out[i] = agenttool.NewFunc(t.Name(), t.Description(), t.Parameters(), func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
 			var err error
 			if call.Args, _, err = heldToScopes(t, call.Args); err != nil {
@@ -266,10 +308,7 @@ func (m *servedMemory) tools(tools []agenttool.Tool) ([]agenttool.Tool, error) {
 				}
 			}
 			return res, err
-		}, agenttool.WithAnnotations(agenttool.AnnotationsOf(remote)), agenttool.WithFlow(flow),
-			agenttool.WithReplay(func(ctx context.Context, args json.RawMessage) agenttool.Replay {
-				return agenttool.ReplayOf(ctx, remote, args)
-			}))
+		}, opts...)
 	}
 	return out, nil
 }
@@ -382,6 +421,17 @@ func (r memoryRender) shown(scope agentmemory.Scope, name string, index bool) st
 	return ""
 }
 
+// leftOut is the memory server's last snapshot, for what it leaves out, nil
+// without a server.
+func (k *Kit) leftOut() *memorySnapshot {
+	if k.memServed == nil {
+		return nil
+	}
+	k.memServed.mu.Lock()
+	defer k.memServed.mu.Unlock()
+	return k.memServed.last
+}
+
 // staleNote tells the conversation on ctx, once each time, that the memory
 // server cannot be read and its memory is what it last was. It reads the
 // turn's snapshot, which the turn's render then takes.
@@ -390,7 +440,7 @@ func (k *Kit) staleNote(ctx context.Context, s *settings) (openresponses.Items, 
 	if c := k.runComposition(ctx); m == nil || c != nil && !c.want[PartMemory] {
 		return nil, nil
 	}
-	if _, err := s.memorySnapshot(ctx); err != nil {
+	if _, err := s.readMemory(ctx); err != nil {
 		return nil, err
 	}
 	key := k.pinKey(ctx)

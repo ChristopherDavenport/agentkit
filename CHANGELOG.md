@@ -10,11 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with `WithMemoryReadScopes` and `WithMemoryArchive` as over a store, and the
   server's others are not used; a `Definition` chooses among them. The block,
   its budget, the notes, the tools' definitions and the records are those over
-  the store, byte for byte. A snapshot with what no store would hold is
+  the store, byte for byte. An entry no store would take as it stands is left
+  out, the block saying how many are; a snapshot whose scopes are at fault is
   refused whole. A `memory_save` or `memory_forget` over a change the model
   has not seen is refused by the server, where over a store a save lands and
   reports it. When the server stops answering, the last block stays, the
-  model is told once by `MemoryNote`, and the host by `WithMemoryStale`.
+  model is told once by `MemoryNote`. `WithMemoryFault` tells the host of either.
   Needs the agentmemory release with `Snapshot` and `CallMeta` and the
   agenttool release with `mcpclient.WithRecords`.
 - Added: `Definition`, one agent written down as a plain value, and

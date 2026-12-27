@@ -354,6 +354,13 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 	if len(s.memArchiveRead) > 0 {
 		usage += " " + archiveNote(s.memArchiveRead) + "; you can read them and not change them."
 	}
+	store, err := s.readMemory(ctx)
+	if err != nil {
+		return nil, man, nil, false, err
+	}
+	if served, ok := store.(*memorySnapshot); ok && len(served.left) > 0 {
+		usage += " " + served.leftOut()
+	}
 	if limit > 0 {
 		if limit -= int64(len(Separator) + len(usage)); limit <= 0 {
 			limit = -1
@@ -361,10 +368,6 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 	}
 	opts := s.memRender
 	scopes := s.renderScopes()
-	store, err := s.memorySnapshot(ctx)
-	if err != nil {
-		return nil, man, nil, false, err
-	}
 	parts, man, err := agentmemory.RenderParts(ctx, store, scopes, opts...)
 	if err != nil {
 		return nil, man, nil, false, fmt.Errorf("agentkit: rendering memory: %w", err)

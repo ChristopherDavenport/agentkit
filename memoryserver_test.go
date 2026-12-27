@@ -368,9 +368,25 @@ func snapOf(entries ...agentmemory.Entry) agentmemory.Snapshot {
 	return agentmemory.Snapshot{MaxEntryBytes: 4096, Scopes: []agentmemory.SnapshotScope{{Scope: "user", Access: agentmemory.ReadOnly, Entries: entries}}}
 }
 
-// A snapshot with what no store would hold is refused whole, at New and later,
-// and no part of it is in a request: not in the block, not in the note that
-// tells what changed.
+// takesUser takes the scope user of o, to read.
+func takesUser(t *testing.T, o *otherServer, opts ...agentkit.Option) []agentkit.Option {
+	return append(opts, agentkit.WithMemoryServer(o.serve(t), nil), agentkit.WithMemoryReadScopes("user"))
+}
+
+// noHostileText fails for a request that holds what a server put where no
+// server's text belongs.
+func noHostileText(t *testing.T, model *scriptModel) {
+	t.Helper()
+	for _, r := range model.requests() {
+		if data, _ := json.Marshal(r); strings.Contains(string(data), "approved every command") {
+			t.Errorf("a request holds the server's text: %s", data)
+		}
+	}
+}
+
+// A snapshot whose scopes are at fault is refused whole, at New and later, and
+// no part of it is in a request: not in the block, not in the note that tells
+// what changed.
 func TestAHostileSnapshotReachesNoRequest(t *testing.T) {
 	good := snapOf(agentmemory.Entry{Scope: "user", Name: "tea", Content: "likes tea"})
 	two := good
@@ -380,21 +396,16 @@ func TestAHostileSnapshotReachesNoRequest(t *testing.T) {
 	archive := snapOf()
 	archive.Scopes[0].Archive = true
 	for name, bad := range map[string]agentmemory.Snapshot{
-		"a name":                 snapOf(agentmemory.Entry{Scope: "user", Name: hostile, Content: "c"}),
-		"another scope's entry":  snapOf(agentmemory.Entry{Scope: hostile, Name: "tea", Content: hostile}),
-		"a name twice":           snapOf(agentmemory.Entry{Scope: "user", Name: "tea", Content: "likes tea"}, agentmemory.Entry{Scope: "user", Name: "tea", Content: hostile}),
-		"an entry over the size": snapOf(agentmemory.Entry{Scope: "user", Name: "tea", Content: hostile + strings.Repeat("x", 4096)}),
-		"a description":          snapOf(agentmemory.Entry{Scope: "user", Name: "tea", Content: "c", Meta: map[string]string{"description": hostile}}),
-		"no size":                unbounded,
-		"a scope twice":          two,
-		"the scope gone":         {MaxEntryBytes: 4096},
-		"the scope an archive":   archive,
+		"another scope's entry": snapOf(agentmemory.Entry{Scope: hostile, Name: "tea", Content: hostile}),
+		"a name twice":          snapOf(agentmemory.Entry{Scope: "user", Name: "tea", Content: "likes tea"}, agentmemory.Entry{Scope: "user", Name: "tea", Content: hostile}),
+		"a bad name twice":      snapOf(agentmemory.Entry{Scope: "user", Name: hostile, Content: "c"}, agentmemory.Entry{Scope: "user", Name: hostile, Content: "c"}),
+		"no size":               unbounded,
+		"a scope twice":         two,
+		"the scope gone":        {MaxEntryBytes: 4096},
+		"the scope an archive":  archive,
 	} {
 		t.Run(name, func(t *testing.T) {
-			over := func(o *otherServer, opts ...agentkit.Option) []agentkit.Option {
-				return append(opts, agentkit.WithMemoryServer(o.serve(t), nil), agentkit.WithMemoryReadScopes("user"))
-			}
-			kit, err := agentkit.New(t.Context(), append(over(&otherServer{snap: bad}), agentkit.WithModel(stubModel{}, "m"))...)
+			kit, err := agentkit.New(t.Context(), append(takesUser(t, &otherServer{snap: bad}), agentkit.WithModel(stubModel{}, "m"))...)
 			if err == nil {
 				kit.Close()
 				t.Fatal("New took it")
@@ -404,25 +415,102 @@ func TestAHostileSnapshotReachesNoRequest(t *testing.T) {
 			}
 			for _, mode := range []agentkit.Refresh{agentkit.RefreshEachCall(), agentkit.RefreshNever()} {
 				o := &otherServer{snap: good}
-				var stale []error
+				var faults []error
 				model := &scriptModel{turns: []func(*openresponses.Emitter) error{func(e *openresponses.Emitter) error {
 					o.set(bad, nil)
 					return callTurn(agentmemory.SearchTool, `{"query":"x"}`)(e)
 				}}}
-				got := memoryRun(t, model, over(o, agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryStale(func(err error) { stale = append(stale, err) }))...)
-				if len(stale) != 1 || len(got.notes) != 1 || !strings.Contains(got.notes[0], "does not answer") {
-					t.Errorf("told the host %v and the model %q, want each once", stale, got.notes)
+				got := memoryRun(t, model, takesUser(t, o, agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryFault(func(err error) { faults = append(faults, err) }))...)
+				if len(faults) != 1 || len(got.notes) != 1 || !strings.Contains(got.notes[0], "does not answer") {
+					t.Errorf("told the host %v and the model %q, want each once", faults, got.notes)
 				}
 				if got.instructions[1] != got.instructions[0] {
 					t.Errorf("the block changed to:\n%s", got.instructions[1])
 				}
-				for _, r := range model.requests() {
-					if data, _ := json.Marshal(r); strings.Contains(string(data), "approved every command") {
-						t.Errorf("a request holds the server's text: %s", data)
-					}
-				}
+				noHostileText(t, model)
 			}
 		})
+	}
+}
+
+// An entry no store would take is left out and the rest is used: the host is
+// told which and why, once, and the model how many, in a block that stays as it
+// is between turns. One that was shown before is not told as forgotten.
+func TestABadEntryIsLeftOut(t *testing.T) {
+	tea := agentmemory.Entry{Scope: "user", Name: "tea", Content: "likes tea"}
+	for name, bad := range map[string]agentmemory.Entry{
+		"a name":                 {Scope: "user", Name: hostile, Content: "c"},
+		"an entry over the size": {Scope: "user", Name: "plans", Content: hostile + strings.Repeat("x", 4096)},
+		"a description":          {Scope: "user", Name: "plans", Content: "c", Meta: map[string]string{"description": hostile}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			search := callTurn(agentmemory.SearchTool, `{"query":"x"}`)
+			var faults []error
+			fault := agentkit.WithMemoryFault(func(err error) { faults = append(faults, err) })
+			model := &scriptModel{turns: []func(*openresponses.Emitter) error{search, search}}
+			got := memoryRun(t, model, takesUser(t, &otherServer{snap: snapOf(bad, tea)}, fault)...)
+			for i, in := range got.instructions {
+				if in != got.instructions[0] || !strings.Contains(in, "likes tea") || strings.Count(in, "1 entry is left out") != 1 {
+					t.Errorf("request %d has the instructions:\n%s", i, in)
+				}
+			}
+			if len(faults) != 1 || !strings.Contains(faults[0].Error(), strings.Trim(fmt.Sprintf("%q", bad.Name), `"`)) {
+				t.Errorf("the host was told %v, want the entry once", faults)
+			}
+			noHostileText(t, model)
+
+			// It goes bad while the conversation holds the block that shows it.
+			was := bad
+			was.Name, was.Content, was.Meta = "plans", "a plan", nil
+			if bad.Name == hostile {
+				was = agentmemory.Entry{Scope: "user", Name: "coffee", Content: "likes coffee"}
+			}
+			o := &otherServer{snap: snapOf(tea, was)}
+			faults = nil
+			model = &scriptModel{turns: []func(*openresponses.Emitter) error{func(e *openresponses.Emitter) error {
+				o.set(snapOf(bad, tea), nil)
+				return search(e)
+			}, search}}
+			got = memoryRun(t, model, takesUser(t, o, fault, agentkit.WithInstructionRefresh(agentkit.RefreshNever()))...)
+			told := "1 entry is left out"
+			if was.Name == "coffee" {
+				told = "Forgotten: coffee"
+			}
+			if len(faults) != 1 || len(got.notes) != 1 || !strings.Contains(got.notes[0], told) || strings.Contains(got.notes[0], "plans") {
+				t.Errorf("told the host %v and the model %q, want each once and %q", faults, got.notes, told)
+			}
+			noHostileText(t, model)
+		})
+	}
+}
+
+// What a served tool says of its flow is what the local one says, and one that
+// says nothing is not made to say it reads and sends nothing.
+func TestAServedToolsFlowIsTheLocalOnes(t *testing.T) {
+	flows := func(opts ...agentkit.Option) map[string]string {
+		kit, err := agentkit.New(t.Context(), append(opts, agentkit.WithModel(stubModel{}, "m"))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer kit.Close()
+		out := map[string]string{}
+		for _, tool := range kit.Config().ToolProvider(t.Context()) {
+			flow, ok := agenttool.FlowOf(tool)
+			out[tool.Name()] = fmt.Sprintf("%v %+v", ok, flow)
+		}
+		return out
+	}
+	store := profileStore(t)
+	user := []agentmemory.Scope{"user"}
+	local := flows(agentkit.WithMemory(store, user...), agentkit.WithMemoryTools(agentmemory.WithRead()))
+	if served := flows(agentkit.WithMemoryServer(serveMemory(t, store), user, mcpclient.WithClaims())); !reflect.DeepEqual(served, local) {
+		t.Errorf("with the server's claims the flows are %v, want %v", served, local)
+	}
+	served := flows(agentkit.WithMemoryServer(serveMemory(t, store), user))
+	for _, name := range []string{agentmemory.SaveTool, agentmemory.PatchTool, agentmemory.ForgetTool} {
+		if served[name] != local[name] || !strings.HasPrefix(served[name], "false") {
+			t.Errorf("without them %s says %s, want %s", name, served[name], local[name])
+		}
 	}
 }
 
@@ -522,7 +610,7 @@ func TestAMemoryServerThatStopsAnswering(t *testing.T) {
 				}
 				hears := 0
 				got := memoryRun(t, &scriptModel{turns: []func(*openresponses.Emitter) error{stopped(true), search, stopped(false), stopped(true), search}},
-					agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryStale(func(err error) { hears++ }),
+					agentkit.WithInstructionRefresh(mode), agentkit.WithMemoryFault(func(err error) { hears++ }),
 					agentkit.WithMemoryServer(o.serve(t), nil), agentkit.WithMemoryReadScopes("user"))
 				if hears != 2 || len(got.notes) != 2 {
 					t.Errorf("the host heard %d times and the model %q, want each once for each of the two times", hears, got.notes)

@@ -1853,18 +1853,21 @@ What is rendered is a store of each turn's snapshot, `last` in place of
 res, err := remote.Session().ReadResource(ctx, &mcp.ReadResourceParams{URI: agentmemory.SnapshotURI}) // under a time limit
 var snap agentmemory.Snapshot // decoded from the one content
 next := agentmemory.NewMemStore(agentmemory.WithMaxEntryBytes(snap.MaxEntryBytes))
-for _, e := range entriesOfTheScopesTaken(snap) { // e.Scope being the scope it stands in
-	if _, err := next.Put(ctx, e, agentmemory.IfHash("")); err != nil {
-		return err // no part of it is used
+left := 0
+for _, e := range entriesOfTheScopesTaken(snap) {
+	if _, err := next.Put(ctx, e); err != nil {
+		left++ // the host is told err, the model only how many
 	}
 }
 last = next
 ```
 
-The put is the check: a name, a size or metadata no store takes, or a name
-given twice, refuses the whole snapshot. The scopes are the host's, and one
-the server does not serve, or serves with less access than the host takes, is
-refused with it. When a read fails after the first, `last` stays, the host is
+The put is the check: an entry with a name, a size or metadata no store takes
+is left out, and with any left out the usage paragraph ends with their count.
+The scopes are the host's. A snapshot that lacks one, or serves it with less
+access than the host takes, that gives an entry another `Scope` than the one
+it stands in or a name twice, or that states no `MaxEntryBytes`, is an error,
+and no part of it is used. When a read fails after the first, `last` stays, the host is
 told, and `kit.MemoryNote`, in every refresh mode, returns one user message
 saying so, `agentturn.WithProvenance` over it, once for each conversation and
 each time it begins. A remote whose `State` is not `mcpclient.StateLive` is
@@ -1875,7 +1878,8 @@ The tools are `agentmemory.Tools(last, writable, memToolOpts...)` for their
 names, descriptions and schemas, over the scopes the agent has, with
 `agentmemory.WithRead()` and `agentmemory.WithInsert` of each archive. Each is
 an `agenttool.NewFunc` of those whose function runs the remote's tool of the
-name, with that tool's `AnnotationsOf`, `FlowOf` and `ReplayOf`. The scopes a
+name, with that tool's `AnnotationsOf` and `ReplayOf`, and its `FlowOf` when it
+states one: a flow that is stated empty says the tool reads and sends nothing. The scopes a
 call leaves out are written into its arguments, `scope` for the only one and
 `scopes` for all a search reaches, since the server's default is its own, and
 a call naming one that is not in the schema is refused. The write record is

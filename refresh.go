@@ -640,7 +640,10 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 		lines = append(lines, fmt.Sprintf("%s: %s in scope %s.\n\n%s", verb, e.Name, e.Scope, p.Text))
 		addLayer(p.ID, p.Trust)
 	}
-	// Forgotten, in the order the model was shown them.
+	// Forgotten, in the order the model was shown them, but for those a memory
+	// server gives in a form that leaves them out.
+	left := k.leftOut()
+	gone := false
 	for _, list := range [][]agentmemory.ManifestEntry{view.Entries, view.Omitted} {
 		for _, e := range list {
 			id := agentmemory.PartID(e.Scope, e.Name)
@@ -651,6 +654,11 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 				continue
 			}
 			if mine(id, "", true) {
+				continue
+			}
+			if left != nil && left.left[id] {
+				gone = true
+				addLayer(id, nil)
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("Forgotten: %s in scope %s.", e.Name, e.Scope))
@@ -685,6 +693,9 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 		}
 		lines = append(lines, fmt.Sprintf("%s (%d bytes): %s in scope %s; read it with %s.", what, size, e.Name, e.Scope, k.memReader))
 		addLayer(id, nil)
+	}
+	if gone {
+		lines = append(lines, left.leftOut())
 	}
 	if len(lines) == 0 {
 		return nil, nil
