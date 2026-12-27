@@ -5,72 +5,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+Coming from v0.0.33: no name or signature of agentkit's own is gone. What
+breaks comes from the libraries it requires now, and the first two say nothing
+when they are forgotten.
+
+- **Records of your own MCP servers.** mcpclient takes a server's record, what
+  a tool there puts in its result's `Details` for the session, only of the
+  namespaces asked for, and by default of none. For a server whose records you
+  keep or act on, pass `mcpclient.WithRecords("your:namespace")` among the
+  options of `WithMCP`, `WithMCPTransport`, `AddMCP`, `AddMCPTransport` or a
+  `DeferredMCP`; for one given with `WithMCPRemote`, to your own
+  `mcpclient.Connect`. Without it the `Details` are the MCP result and nothing
+  is recorded.
+- **Links to the agents a call reached.** The recorder makes one only of a
+  tool you name. For each A2A or a2a-mcp tool pass its name to
+  `session.WithCalleeTools`, among the options of `WithSession` or
+  `WithResumedSession`, or to your own `session.Start` and `Resume` under
+  `WithRecorder`. Without it the session no longer says where that work was
+  done, and a reader neither follows it nor counts its cost.
+- **A compactor of your own**, `WithCompactor`: the request holds the event
+  items themselves, where each one's frame stood in its place, and offers the
+  frames beside them (`openresponses.MemberOffers` in its `Extra`). One whose
+  endpoint does not read them puts them in place, as an
+  `openresponses.ClientAdapter` does. `agentturn.FrameEvents`, `FrameOption`
+  and `FrameWith` are gone, for `agentturn.EventOffers`. A replay by request
+  hash no longer matches a fold recorded before whose range holds an event.
+- **MCP Tasks** are used over protocol 2026-07-28 and later alone. A
+  Streamable HTTP server that keeps sessions is on an older one, so a long
+  call of its waits for the end where it handed back a task; serve it
+  stateless.
+- **A task's output** can be read while the task runs and not after; what it
+  delivers is its result. By default an ended task is kept for ten minutes,
+  where a task was kept for an hour from its start.
+- **The session files** are written as agentsession format 0.28, and a file is
+  raised when it is appended to. A program with an older agentsession then
+  refuses it: update every reader of a store before the first writer.
+- **Tests of yours that expect an error** from `WithMemory` with every scope
+  read-only: `New` takes it now.
+
 - Added: `WithMemoryServer(transport, scopes, opts...)`, `WithMemory` over a
   store agentmemory's MCP server holds. The host names the scopes it takes,
   with `WithMemoryReadScopes` and `WithMemoryArchive` as over a store, and the
   server's others are not used; a `Definition` chooses among them. The block,
   its budget, the notes, the tools' definitions and the records are those over
-  the store, byte for byte. An entry no store would take as it stands is left
-  out, the block saying how many are; a snapshot whose scopes are at fault is
-  refused whole. A `memory_save` or `memory_forget` over a change the model
-  has not seen is refused by the server, where over a store a save lands and
-  reports it. When the server stops answering, the last block stays, the
-  model is told once by `MemoryNote`. `WithMemoryFault` tells the host of either.
-  Needs the agentmemory release with `Snapshot` and `CallMeta` and the
-  agenttool release with `mcpclient.WithRecords`.
+  the store, byte for byte.
+  - A `memory_save` or `memory_forget` over a change the model has not seen is
+    refused by the server, where over a store a save lands and reports it.
+  - An entry no store would take as it stands is left out, the block saying
+    how many are, and neither saved over nor forgotten: a person must look at
+    it. A snapshot whose scopes are at fault is refused whole.
+  - When the server stops answering the last block stays, and `MemoryNote`
+    tells the model once. `WithMemoryFault(fn)` tells the host of this and of
+    the entries left out, and with nil when nothing is wrong any more.
+  - Pass `mcpclient.WithClaims()` for a server you started, or `memory_search`
+    counts as a tool that sends. `WithMemoryTools` beside it is an error.
 - Added: `Definition`, one agent written down as a plain value, and
-  `WithDefinition(d)`, which builds it out of what the other options say
-  the host has: the parts, tools, MCP servers, skills and memory scopes it
-  names, and no others. The host's filters still hold. A name the host does
-  not have fails `New`; a server's tool, `mcp__…`, is matched each turn
-  instead, and so is any other something on the host could still bring, one
-  under a server's prefix or beside a `WithToolProvider`. A server it names,
-  or names a tool of, must prefix its tools with its own name, or `New` says
-  both names; a tool another server gives such a name is not the one meant.
-  A memory option
-  that gives or needs a scope the definition lacks is passed over, and `New`
-  fails if the memory tools take one all the same. An archive can be read
-  and not written, in `MemoryRead`; the block shows none. `WithAgentsMD` is two parts to a definition, the project's files
-  (`agentsmd.PartID`) and the person's (`PartAgentsMDPerson`), which are
-  those of `Options.Extra` that `WithProjectAgentsMD(paths...)` does not say
-  are the project's.
-- Added: `Definition.Within(maker)`, the narrower of two definitions: what
-  an agent may give one it makes. What the maker lacks is left out.
+  `WithDefinition(d)`, which builds it out of what the other options say the
+  host has: the parts, tools, MCP servers, skills and memory scopes it names,
+  and no others. The host's filters still hold.
+  - A name the host does not have fails `New`. A server's tool, `mcp__…`, is
+    matched each turn instead, and so is any other that something on the host
+    could still bring, one under a server's prefix or beside a
+    `WithToolProvider`.
+  - A server it names, or names a tool of, must prefix its tools with its own
+    name, or `New` says both names. A tool another server gives such a name is
+    not the one meant.
+  - A memory option that gives or needs a scope the definition lacks is passed
+    over, and `New` fails if the memory tools take one all the same. An
+    archive can be read and not written, in `MemoryRead`; the block shows
+    none.
+  - `WithAgentsMD` is two parts to a definition, the project's files
+    (`agentsmd.PartID`) and the person's (`PartAgentsMDPerson`), which are
+    those of `Options.Extra` that `WithProjectAgentsMD(paths...)` does not say
+    are the project's.
+- Added: `Definition.Within(maker)`, the narrower of two definitions: what an
+  agent may give one it makes. What the maker lacks is left out.
+- Added: `WithMCPRemote(name, remote)`: a kit offers an MCP server that is
+  connected already, labelled `mcp:<name>`, and does not close it, so the kits
+  of several agents share one connection, each with a `WithToolFilter` of its
+  own. It is counted with `WithMCP`'s servers in `MCPConnectError.Index`.
 - Changed: `WithMemory` with every scope in `WithMemoryReadScopes` is no
   longer an error from `New`: the block is rendered, the model has
-  `memory_search` (and `memory_read` as before) and no tool that writes,
-  and the usage paragraph says it only reads.
-- Added: `WithMCPRemote(name, remote)`: a kit offers an MCP server that is
-  connected already, labelled `mcp:<name>`, and does not close it, so the
-  kits of several agents share one connection, each with a `WithToolFilter`
-  of its own. It is counted with `WithMCP`'s servers in `MCPConnectError.Index`.
-- Changed: a run is recorded with the instruction parts of the kit whose
-  agent runs, whichever kit opened the recorder: `StartChild`,
-  `ContinueChild` and `Control.RunContext` name it on the run's context,
-  and `Kit.PartsFor` asks it first. A request of a kit built
-  `WithRecorder` on another's was recorded as one string, and its memory
-  entries' trust was lost, unless `PartsFrom` had named the kit when the
-  recorder was opened.
-- Changed: each conversation of a kit folds through a compaction
-  transform of its own. They shared one, which remembers one fold, so two
-  conversations taking turns each summarised its older part again at
-  almost every turn (5 folds in 8 turns where one alone makes 2), and a
-  `Control.Compact` could fold another's request. A child agent that is a
-  call of its conversation, a fork among them, still folds through its
-  conversation's. `SetCompactionBudget` reaches every conversation with no
-  budget of its own, and `ClearCompactionBudgetFor` lets go of an ended
-  one, budget or none.
-- Fixed: `StartChild` and `ContinueChild` give the child a grant scope of
-  its own on a kit without a policy engine too. Under `WithRecorder` every
-  child of such a kit had the recorder's, and so shared the tools it had
-  loaded, its folds and the offer of `memory_read`.
-- Fixed: two conversations of one kit that rendered different
-  instructions at once could each be recorded as one string.
+  `memory_search` (and `memory_read` as before) and no tool that writes, and
+  the usage paragraph says it only reads.
+- Changed: a run is recorded with the instruction parts of the kit whose agent
+  runs, whichever kit opened the recorder: `StartChild`, `ContinueChild` and
+  `Control.RunContext` name it on the run's context, and `Kit.PartsFor` asks
+  it first. A request of a kit built `WithRecorder` on another's was recorded
+  as one string, and its memory entries' trust was lost, unless `PartsFrom`
+  had named the kit when the recorder was opened.
+- Changed: each conversation of a kit folds through a compaction transform of
+  its own. They shared one, which remembers one fold, so two conversations
+  taking turns each summarised its older part again at almost every turn (5
+  folds in 8 turns where one alone makes 2), and a `Control.Compact` could
+  fold another's request. A child agent that is a call of its conversation, a
+  fork among them, still folds through its conversation's.
+  `SetCompactionBudget` reaches every conversation with no budget of its own,
+  and `ClearCompactionBudgetFor` lets go of an ended one, budget or none.
 - Changed: a kit stops offering the tools of an MCP server somebody else
   closed, `Remote.State` saying `StateClosed`, as it does its own at `Close`.
-- Changed: requires agentturn and agentturn/session v0.0.65, agenttool
-  and agenttool/mcpclient v0.0.50, agentsession v0.0.48 and
-  openresponses v0.0.27.
+- Changed: requires the releases after agentturn and agentturn/session
+  v0.0.65, agenttool and agenttool/mcpclient v0.0.50, agentsession v0.0.48 and
+  agentmemory v0.0.15, and openresponses v0.0.27.
+- Fixed: `VerdictConsent`, and so `WithEvents`: a call the user's own rule
+  allows, held since a call beside it is asked about, keeps the rule's consent
+  when it is released. Its tasks' events had none and started no run.
+- Fixed: `StartChild` and `ContinueChild` give the child a grant scope of its
+  own on a kit without a policy engine too. Under `WithRecorder` every child
+  of such a kit had the recorder's, and so shared the tools it had loaded, its
+  folds and the offer of `memory_read`.
+- Fixed: two conversations of one kit that rendered different instructions at
+  once could each be recorded as one string.
 
 ## v0.0.33 - 2026-12-20
 
