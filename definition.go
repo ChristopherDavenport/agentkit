@@ -17,10 +17,11 @@ import (
 	"github.com/ChristopherDavenport/openresponses"
 )
 
-// PartAgentsMDPerson is, under [WithDefinition], the part of the files
-// [WithAgentsMD]'s agentsmd.Options.Extra names, which are the person's own,
-// apart from the project's chain, agentsmd.PartID. [WithOrder] places the
-// two by agentsmd.PartID, the person's first.
+// PartAgentsMDPerson is, under [WithDefinition], the part of the person's own
+// files, those [WithAgentsMD]'s agentsmd.Options.Extra names and
+// [WithProjectAgentsMD] does not say are the project's, apart from the
+// project's files, agentsmd.PartID. [WithOrder] places the two by
+// agentsmd.PartID, the person's first.
 const PartAgentsMDPerson = agentsmd.PartID + "-person"
 
 // AllSkills in [Definition.Skills] is every skill the host has, one learned
@@ -217,12 +218,26 @@ func (s *settings) defineParts() error {
 	d := s.definition
 	have := s.parts
 	s.parts = slices.DeleteFunc(slices.Clone(have), func(p productPart) bool { return !slices.Contains(d.Parts, p.id) })
-	md, person := s.agentsMDSet, s.agentsMDSet && len(s.agentsMD.Extra) > 0
+	extra, _ := s.agentsMDExtra()
+	md, person := s.agentsMDSet, s.agentsMDSet && len(extra) > 0
 	s.agentsMDSet = md && slices.Contains(d.Parts, agentsmd.PartID) || person && slices.Contains(d.Parts, PartAgentsMDPerson)
 	return lacks("part", d.Parts, func(id string) bool {
 		return id == agentsmd.PartID && md || id == PartAgentsMDPerson && person ||
 			slices.ContainsFunc(have, func(p productPart) bool { return p.id == id })
 	})
+}
+
+// agentsMDExtra is agentsmd.Options.Extra as the person's files and the
+// project's, one not said to be the project's being the person's.
+func (s *settings) agentsMDExtra() (person, project []string) {
+	for _, f := range s.agentsMD.Extra {
+		if slices.Contains(s.agentsMDProject, f) {
+			project = append(project, f)
+		} else {
+			person = append(person, f)
+		}
+	}
+	return person, project
 }
 
 // agentsMDParts are the AGENTS.md files as parts: one of them all, or,
@@ -265,15 +280,14 @@ func agentsMDParts(s *settings, limit int64) ([]Part, []Omission, error) {
 		return nil
 	}
 	// The person's files are read by path alone, with no project to walk.
-	own := s.agentsMD
+	own, project := s.agentsMD, s.agentsMD
+	own.Extra, project.Extra = s.agentsMDExtra()
 	own.FS, own.Root = embed.FS{}, ""
 	if len(own.Extra) > 0 {
 		if err := add(PartAgentsMDPerson, ".", own); err != nil {
 			return nil, nil, err
 		}
 	}
-	project := s.agentsMD
-	project.Extra = nil
 	if err := add(agentsmd.PartID, s.agentsMDPath, project); err != nil {
 		return nil, nil, err
 	}

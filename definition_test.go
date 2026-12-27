@@ -473,6 +473,33 @@ func TestTheAgentsMDFilesAreTwoPartsToADefinition(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a file of Extra that is the project's", func(t *testing.T) {
+		above, stray := writeFile(t, filepath.Join(root, "AGENTS.md"), "ABOVE THE PROJECT"), writeFile(t, filepath.Join(root, "x", "AGENTS.md"), "NOBODY SAID WHOSE")
+		md := agentkit.WithAgentsMD(project, agentsmd.Options{Root: project, Extra: []string{home, above, stray}})
+		texts := func(opts ...agentkit.Option) map[string]string {
+			out := map[string]string{}
+			for _, p := range defined(t, agentkit.Definition{Parts: both}, append(opts, md)...).Parts() {
+				out[p.ID] = p.Text
+			}
+			return out
+		}
+		got := texts(agentkit.WithProjectAgentsMD(above))
+		theirs, own := got[agentsmd.PartID], got[agentkit.PartAgentsMDPerson]
+		if !strings.Contains(theirs, "ABOVE") || strings.Index(theirs, "ABOVE") > strings.Index(theirs, "qqq") || strings.Contains(theirs, "NOBODY") || strings.Contains(theirs, "ppp") {
+			t.Errorf("the project's part:\n%s", theirs)
+		}
+		if strings.Contains(own, "ABOVE") || !strings.Contains(own, "NOBODY") || !strings.Contains(own, "ppp") {
+			t.Errorf("the person's part:\n%s", own)
+		}
+		// Not said, all of Extra is the person's.
+		if got := texts(); strings.Contains(got[agentsmd.PartID], "ABOVE") || !strings.Contains(got[agentkit.PartAgentsMDPerson], "ABOVE") {
+			t.Errorf("parts = %v", got)
+		}
+		if _, err := agentkit.New(t.Context(), agentkit.WithModel(stubModel{}, "m"), agentkit.WithAgentsMD(project, agentsmd.Options{Root: project, Extra: []string{above}}),
+			agentkit.WithProjectAgentsMD(above), agentkit.WithDefinition(agentkit.Definition{Parts: both[1:]})); err == nil {
+			t.Error("the host has no file of the person's, and New gave the part")
+		}
+	})
 	t.Run("the instruction budget", func(t *testing.T) {
 		opts := agentkit.WithAgentsMD(project, agentsmd.Options{Root: project, Extra: []string{home}})
 		whole := len(defined(t, agentkit.Definition{Parts: both}, opts).Config().Instructions)

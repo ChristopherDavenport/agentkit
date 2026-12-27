@@ -77,7 +77,9 @@ type settings struct {
 
 	agentsMDPath string
 	agentsMD     agentsmd.Options
-	agentsMDSet  bool
+	// agentsMDProject are the Extra files that are the project's.
+	agentsMDProject []string
+	agentsMDSet     bool
 
 	skillSources []agentskill.Source
 	// skillToolWith and skillToolWithout record the two options
@@ -414,6 +416,15 @@ func WithAgentsMD(path string, opts agentsmd.Options) Option {
 	return func(s *settings) {
 		s.agentsMDPath, s.agentsMD, s.agentsMDSet = path, opts, true
 	}
+}
+
+// WithProjectAgentsMD says which of the files [WithAgentsMD]'s
+// agentsmd.Options.Extra names are the project's, each as Extra spells it:
+// those above the directory a session works in, say, which the walk does
+// not reach. It matters to a [Definition], which has the project's files and
+// the person's as two parts: a file of Extra not named here is the person's.
+func WithProjectAgentsMD(paths ...string) Option {
+	return func(s *settings) { s.agentsMDProject = append(s.agentsMDProject, paths...) }
 }
 
 // WithSkills discovers skills in the given directories, in order, and

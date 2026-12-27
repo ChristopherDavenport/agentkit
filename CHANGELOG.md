@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that gives or needs a scope the definition lacks is passed over, and `New`
   fails if the memory tools take one all the same. An archive can be read
   and not written, in `MemoryRead`; the block shows none. `WithAgentsMD` is two parts to a definition, the project's files
-  (`agentsmd.PartID`) and the person's, `Options.Extra`
-  (`PartAgentsMDPerson`).
+  (`agentsmd.PartID`) and the person's (`PartAgentsMDPerson`), which are
+  those of `Options.Extra` that `WithProjectAgentsMD(paths...)` does not say
+  are the project's.
 - Added: `Definition.Within(maker)`, the narrower of two definitions: what
   an agent may give one it makes. What the maker lacks is left out.
 - Changed: `WithMemory` with every scope in `WithMemoryReadScopes` is no

@@ -1829,8 +1829,9 @@ fewer options:
 - `Name`, `Description` and `Instructions` are the definition's, and
   `MaxTurns` the lower of its bound and the host's.
 - `WithPart`: the parts named, and no others. `WithAgentsMD`: one part for
-  the project's files, `agentsmd.Chain` without `Extra`, and one for the
-  person's, `Extra` alone, each `agentsmd.Render` of its own.
+  the project's files, `agentsmd.Chain` with what of `Extra`
+  `WithProjectAgentsMD` names, and one for the person's, the rest of `Extra`
+  alone, each `agentsmd.Render` of its own.
 - `WithSkills`: the discovered catalogue with the skills named, by
   `ListedName`, and no word of the others.
 - `WithMemory`: the scopes named. An archive only read is a scope of
