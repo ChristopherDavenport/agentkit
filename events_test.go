@@ -2,6 +2,7 @@ package agentkit_test
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,14 @@ import (
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/openresponses"
 )
+
+// heldBy is the verdict of a call that was allowed, by whom allowBy says, and
+// deferred since a call beside it is asked about.
+func heldBy(id, by, source string) agentpolicy.Verdict {
+	v := allowBy(id, by, source)
+	v.Action, v.Held = agentturn.Defer, true
+	return v
+}
 
 func allowBy(id, by, source string) agentpolicy.Verdict {
 	v := agentpolicy.Verdict{CallID: id, Tool: "bash", Action: agentturn.Allow, By: by}
@@ -37,6 +46,11 @@ func TestVerdictConsentNamesWhoAllowedTheCall(t *testing.T) {
 		{"a project's rule", allowBy("c1", agentpolicy.ByPolicy, "project"), ""},
 		{"an extension's rule", allowBy("c1", agentpolicy.ByPolicy, "extension:git"), ""},
 		{"the default", allowBy("c1", agentpolicy.ByPolicy, ""), ""},
+		{"a person's approval, held", heldBy("c1", agentpolicy.ByHuman, ""), agenttool.ConsentPerson},
+		{"the user's own rule, held", heldBy("c1", agentpolicy.ByPolicy, "user"), agenttool.ConsentRule("user")},
+		{"a project's rule, held", heldBy("c1", agentpolicy.ByPolicy, "project"), ""},
+		{"the default, held", heldBy("c1", agentpolicy.ByPolicy, ""), ""},
+		{"an ask", agentpolicy.Verdict{CallID: "c1", Action: agentturn.Defer, By: agentpolicy.ByPolicy, Rule: &agentpolicy.Rule{Tool: "bash", Source: agentpolicy.Source{Name: "user"}}}, ""},
 		{"a block", agentpolicy.Verdict{CallID: "c1", Action: agentturn.Block, By: agentpolicy.ByHuman}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -152,5 +166,81 @@ func TestWithEventsDecidesConsentFromTheKitsEngine(t *testing.T) {
 		if _, ok := seen.Load(id); !ok {
 			t.Errorf("the product's verdict observer never saw %s", id)
 		}
+	}
+}
+
+// A call the user's rule allows and the engine holds, since the call beside it
+// is asked about, has the rule's consent when it is released and runs. One that
+// is refused instead, by its own answer or with the turn, never runs and is
+// asked no consent, and what was recorded for it is gone with a refusal the
+// engine reports.
+func TestAHeldCallKeepsItsRulesConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		answers func(danger, safe string) []agentturn.Answer
+		want    map[string]string
+	}{
+		{"released", func(danger, _ string) []agentturn.Answer {
+			return []agentturn.Answer{agentturn.Approve(danger).WithBy(agentpolicy.ByHuman)}
+		}, map[string]string{"danger": agenttool.ConsentPerson, "safe": agenttool.ConsentRule("user")}},
+		{"refused by the person", func(danger, safe string) []agentturn.Answer {
+			return []agentturn.Answer{agentturn.Approve(danger).WithBy(agentpolicy.ByHuman), agentturn.Output(openresponses.NewFunctionCallOutput(safe, "no")).WithBy(agentpolicy.ByHuman)}
+		}, map[string]string{"danger": agenttool.ConsentPerson}},
+		{"stopped with the turn", func(danger, _ string) []agentturn.Answer {
+			return []agentturn.Answer{agentturn.Refuse(openresponses.NewFunctionCallOutput(danger, "no")).WithBy(agentpolicy.ByHuman)}
+		}, map[string]string{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := agentpolicy.Merge(agentpolicy.RuleSet{Source: agentpolicy.Source{Name: "user", Trusted: true}, Allow: policyRules(t, "safe"), Ask: policyRules(t, "danger")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy.Default = agentpolicy.Ask()
+			var ran atomic.Int32
+			kit, err := agentkit.New(t.Context(),
+				agentkit.WithModel(&scriptModel{turns: []func(*openresponses.Emitter) error{twoCalls("danger", `{}`, "safe", `{}`)}}, "m"),
+				agentkit.WithTools(counting("danger", &ran), counting("safe", &ran)),
+				agentkit.WithPolicy(policy, nil), agentkit.WithEvents("user"),
+				agentkit.WithSession(agentsession.NewMemoryStore(), agentsession.Header{}),
+			)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer kit.Close()
+			cfg := kit.Config()
+			decide := cfg.Consent
+			var mu sync.Mutex
+			got := map[string]string{}
+			cfg.Consent = func(ctx context.Context, c agentturn.ConsentCall) string {
+				s := decide(ctx, c)
+				mu.Lock()
+				defer mu.Unlock()
+				got[c.Tool] = s
+				return s
+			}
+			ctl, err := kit.Control(agentturn.New(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer kit.Attach(ctl.Agent())()
+			end, err := ctl.Prompt(t.Context(), openresponses.UserText("go"))
+			if err != nil || len(end.Pending) != 2 {
+				t.Fatalf("end = %+v, %v, want both calls waiting", end, err)
+			}
+			if _, err := ctl.Resume(t.Context(), tc.answers(end.Pending[0].Call.CallID, end.Pending[1].Call.CallID)...); err != nil {
+				t.Fatal(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !maps.Equal(got, tc.want) || int(ran.Load()) != len(tc.want) {
+				t.Errorf("consents asked for = %v with %d calls run, want %v", got, ran.Load(), tc.want)
+			}
+		})
+	}
+	observe, consent := agentkit.VerdictConsent("user")
+	observe(t.Context(), heldBy("c1", agentpolicy.ByPolicy, "user"))
+	observe(t.Context(), agentpolicy.Verdict{CallID: "c1", Action: agentturn.Block, Held: true, By: agentpolicy.ByPolicy})
+	if got := consent(t.Context(), agentturn.ConsentCall{CallID: "c1"}); got != "" {
+		t.Errorf("after the refusal consent = %q, want none", got)
 	}
 }
