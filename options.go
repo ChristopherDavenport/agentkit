@@ -98,8 +98,10 @@ type settings struct {
 	memScopes  []agentmemory.Scope
 	memRead    []agentmemory.Scope
 	memArchive []agentmemory.Scope
-	memRender  []agentmemory.RenderOption
-	memTools   []agentmemory.ToolOption
+	// memArchiveRead are the archive scopes a definition only reads.
+	memArchiveRead []agentmemory.Scope
+	memRender      []agentmemory.RenderOption
+	memTools       []agentmemory.ToolOption
 
 	// search is WithSessionSearch, with its options.
 	search     bool
@@ -859,10 +861,11 @@ func (s *settings) writableScopes() []agentmemory.Scope {
 	return append(out, s.archiveScopes()...)
 }
 
-// readScopes is the read-only scopes, each once.
+// readScopes is the read-only scopes, each once, an archive a definition
+// only reads among them: the tools read it and the block does not show it.
 func (s *settings) readScopes() []agentmemory.Scope {
 	var out []agentmemory.Scope
-	for _, r := range s.memRead {
+	for _, r := range slices.Concat(s.memRead, s.memArchiveRead) {
 		if !slices.Contains(out, r) {
 			out = append(out, r)
 		}

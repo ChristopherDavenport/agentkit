@@ -1833,7 +1833,8 @@ fewer options:
   person's, `Extra` alone, each `agentsmd.Render` of its own.
 - `WithSkills`: the discovered catalogue with the skills named, by
   `ListedName`, and no word of the others.
-- `WithMemory`: the scopes named. `agentmemory.Tools` needs one to write, so
+- `WithMemory`: the scopes named. An archive only read is a scope of
+  `agentmemory.WithReadScopes` that is not rendered. `agentmemory.Tools` needs one to write, so
   over scopes to read alone the kit builds the set over them and leaves out
   `agentmemory.WriteTools`, with a usage paragraph of its own, since
   `agentmemory.Usage` tells the model to write. The options of

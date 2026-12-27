@@ -66,8 +66,9 @@ type Definition struct {
 	// Memory are the scopes the agent reads and writes, MemoryRead those it
 	// only reads, whether or not Memory names them too. The block shows both,
 	// and every memory tool is over them alone; with none to write there are
-	// no tools that write. An archive of the host's, [WithMemoryArchive], is
-	// one in Memory too.
+	// no tools that write. An archive of the host's, [WithMemoryArchive], can
+	// be in either and stays one: the tools reach it and the block, which
+	// never shows it, does not.
 	Memory     []agentmemory.Scope `json:"memory,omitempty"`
 	MemoryRead []agentmemory.Scope `json:"memory_read,omitempty"`
 
@@ -299,7 +300,7 @@ func (s *settings) defineSkills() error {
 func (s *settings) defineMemory() error {
 	d := s.definition
 	if len(d.Memory)+len(d.MemoryRead) == 0 {
-		s.memStore, s.memScopes, s.memRead, s.memArchive = nil, nil, nil, nil
+		s.memStore = nil
 		return nil
 	}
 	var writable, shown, archive []agentmemory.Scope
@@ -308,14 +309,15 @@ func (s *settings) defineMemory() error {
 	}
 	err := errors.Join(
 		lacks("memory scope to write", keep(d.Memory, d.writes), func(sc agentmemory.Scope) bool { return slices.Contains(writable, sc) }),
-		lacks("memory scope to read", d.MemoryRead, func(sc agentmemory.Scope) bool { return slices.Contains(shown, sc) }),
+		lacks("memory scope to read", d.MemoryRead, func(sc agentmemory.Scope) bool { return slices.Contains(shown, sc) || slices.Contains(archive, sc) }),
 	)
 	if err != nil {
 		return err
 	}
 	s.memScopes = keep(d.Memory, func(sc agentmemory.Scope) bool { return d.writes(sc) && !slices.Contains(archive, sc) })
 	s.memArchive = keep(d.Memory, func(sc agentmemory.Scope) bool { return d.writes(sc) && slices.Contains(archive, sc) })
-	s.memRead = keep(d.MemoryRead, func(agentmemory.Scope) bool { return true })
+	s.memRead = keep(d.MemoryRead, func(sc agentmemory.Scope) bool { return !slices.Contains(archive, sc) })
+	s.memArchiveRead = keep(d.MemoryRead, func(sc agentmemory.Scope) bool { return slices.Contains(archive, sc) })
 
 	// The host's options for the scopes the agent has: buildMemoryTools
 	// fails with one that needs another or gives one.

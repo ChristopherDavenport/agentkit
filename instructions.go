@@ -349,7 +349,10 @@ func unlistedReason(sk *agentskill.Skill, problems []agentskill.Problem) string 
 func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, man agentmemory.Manifest, omitted []Omission, dropped bool, err error) {
 	usage := s.memoryUsage()
 	if archive := s.archiveScopes(); len(archive) > 0 {
-		usage += " " + archiveNote(archive)
+		usage += " " + archiveNote(archive) + " and add to them with " + agentmemory.InsertTool + " when it is offered."
+	}
+	if len(s.memArchiveRead) > 0 {
+		usage += " " + archiveNote(s.memArchiveRead) + "; you can read them and not change them."
 	}
 	if limit > 0 {
 		if limit -= int64(len(Separator) + len(usage)); limit <= 0 {
@@ -485,7 +488,7 @@ func omittedSizes(ctx context.Context, store agentmemory.Store, omitted []agentm
 	return sizes
 }
 
-// archiveNote is the sentence the usage paragraph ends with under
+// archiveNote begins the sentence the usage paragraph ends with under
 // [WithMemoryArchive]: the archive scopes are the tools' and never the
 // block's.
 func archiveNote(scopes []agentmemory.Scope) string {
@@ -493,8 +496,7 @@ func archiveNote(scopes []agentmemory.Scope) string {
 	for i, sc := range scopes {
 		names[i] = fmt.Sprintf("%q", string(sc))
 	}
-	return "The scopes " + strings.Join(names, ", ") + " are an archive: the block never shows them, however much they hold; find their entries with " +
-		agentmemory.SearchTool + " and add to them with " + agentmemory.InsertTool + " when it is offered."
+	return "The scopes " + strings.Join(names, ", ") + " are an archive: the block never shows them, however much they hold; find their entries with " + agentmemory.SearchTool
 }
 
 // sessionTrust is a memory part's trust in agentsession's form: the

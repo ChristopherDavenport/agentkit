@@ -683,3 +683,93 @@ func TestAScopeBothListsNameIsRead(t *testing.T) {
 		t.Errorf("tools = %s, want the search alone", got)
 	}
 }
+
+// An archive an agent only reads is reached by what reads and by nothing
+// that writes, and the block does not show it, whatever else the agent has.
+func TestAnArchiveThatIsOnlyRead(t *testing.T) {
+	type scopes = []agentmemory.Scope
+	mem := memStore(t,
+		agentmemory.Entry{Scope: "user", Name: "tea", Content: "LIKES TEA"},
+		agentmemory.Entry{Scope: "old", Name: "coffee", Content: "ONCE LIKED COFFEE"},
+		agentmemory.Entry{Scope: "older", Name: "milk", Content: "ONCE LIKED MILK"})
+	host := []agentkit.Option{
+		agentkit.WithMemory(mem, "user"), agentkit.WithMemoryArchive("old", "older"),
+		agentkit.WithMemoryTools(agentmemory.WithInsert("old"), agentmemory.WithInsert("user"), agentmemory.WithRead()),
+	}
+	for name, tc := range map[string]struct {
+		d     agentkit.Definition
+		want  map[string]string
+		shown bool
+	}{
+		"beside a scope it reads": {agentkit.Definition{MemoryRead: scopes{"user", "old"}}, map[string]string{"memory_search": "user,old", "memory_read": "user,old"}, true},
+		"beside a scope it writes": {agentkit.Definition{Memory: scopes{"user"}, MemoryRead: scopes{"old"}}, map[string]string{
+			"memory_save": "user", "memory_patch": "user", "memory_forget": "user", "memory_insert": "user", "memory_search": "user,old", "memory_read": "user,old"}, true},
+		"named in both": {agentkit.Definition{Memory: scopes{"old"}, MemoryRead: scopes{"old"}}, map[string]string{"memory_search": "old", "memory_read": "old"}, false},
+		"alone":         {agentkit.Definition{MemoryRead: scopes{"old"}}, map[string]string{"memory_search": "old", "memory_read": "old"}, false},
+		"beside an archive it writes": {agentkit.Definition{Memory: scopes{"older"}, MemoryRead: scopes{"old"}}, map[string]string{
+			"memory_save": "older", "memory_patch": "older", "memory_forget": "older", "memory_search": "older,old", "memory_read": "older,old"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit := defined(t, tc.d, host...)
+			if got := memoryReach(t, kit); !maps.Equal(got, tc.want) {
+				t.Errorf("the tools take %v\nwant           %v", got, tc.want)
+			}
+			text := kit.Config().Instructions
+			if strings.Contains(text, "COFFEE") || strings.Contains(text, "MILK") || strings.Contains(text, "TEA") != tc.shown {
+				t.Errorf("the block:\n%s", text)
+			}
+			if !strings.Contains(text, `"old" are an archive: the block never shows them, however much they hold; find their entries with memory_search; you can read them and not change them.`) {
+				t.Errorf("the usage does not say what the archive is:\n%s", text)
+			}
+			search, _ := kit.LookupTool(agentmemory.SearchTool)
+			res, err := search.Execute(t.Context(), agenttool.Call{ID: "c", Args: []byte(`{"query":"once"}`)})
+			if got := fmt.Sprint(res); err != nil || !strings.Contains(got, "COFFEE") {
+				t.Errorf("a search gives %s, %v", got, err)
+			}
+			for _, w := range agentmemory.WriteTools() {
+				tool, ok := kit.LookupTool(w)
+				if !ok {
+					continue
+				}
+				if _, err := tool.Execute(t.Context(), agenttool.Call{ID: "c", Args: []byte(`{"scope":"old","name":"coffee","description":"d","content":"c","old_text":"ONCE","new_text":"c"}`)}); err == nil {
+					t.Errorf("%s changed the archive", w)
+				}
+			}
+		})
+	}
+	if got, err := mem.Get(t.Context(), "old", "coffee"); err != nil || got.Content != "ONCE LIKED COFFEE" {
+		t.Errorf("the archive's entry is %+v, %v", got, err)
+	}
+}
+
+// Whatever an agent asks for of a maker the host could build, New takes what
+// Within gives it.
+func TestNewTakesTheMemoryWithinGives(t *testing.T) {
+	host := []agentkit.Option{
+		agentkit.WithMemory(memStore(t), "user", "rules"), agentkit.WithMemoryReadScopes("rules"),
+		agentkit.WithMemoryArchive("old"), agentkit.WithMemoryTools(agentmemory.WithInsert("old")),
+	}
+	all := []agentmemory.Scope{"user", "rules", "old", "none"}
+	pick := func(bits int) (out []agentmemory.Scope) {
+		for i, sc := range all {
+			if bits&(1<<i) != 0 {
+				out = append(out, sc)
+			}
+		}
+		return out
+	}
+	for _, maker := range []agentkit.Definition{
+		{Memory: pick(0b0101), MemoryRead: pick(0b0010)},
+		{Memory: pick(0b0001), MemoryRead: pick(0b0100)},
+		{Memory: pick(0b0100)},
+	} {
+		defined(t, maker, host...)
+		for bits := range 1 << (2 * len(all)) {
+			d := agentkit.Definition{Memory: pick(bits), MemoryRead: pick(bits >> len(all))}
+			kit := defined(t, d.Within(maker), host...)
+			if err := kit.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}

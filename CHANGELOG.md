@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   instead, and so is any other something on the host could still bring, one
   under a server's prefix or beside a `WithToolProvider`. A memory option
   that gives or needs a scope the definition lacks is passed over, and `New`
-  fails if the memory tools take one all the same. `WithAgentsMD` is two parts to a definition, the project's files
+  fails if the memory tools take one all the same. An archive can be read
+  and not written, in `MemoryRead`; the block shows none. `WithAgentsMD` is two parts to a definition, the project's files
   (`agentsmd.PartID`) and the person's, `Options.Extra`
   (`PartAgentsMDPerson`).
 - Added: `Definition.Within(maker)`, the narrower of two definitions: what
