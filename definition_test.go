@@ -3,9 +3,12 @@ package agentkit_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ChristopherDavenport/agentkit"
@@ -14,6 +17,7 @@ import (
 	"github.com/ChristopherDavenport/agentskill"
 	"github.com/ChristopherDavenport/agentsmd"
 	"github.com/ChristopherDavenport/agenttool"
+	"github.com/ChristopherDavenport/agenttool/mcpclient"
 	"github.com/ChristopherDavenport/agentturn"
 	"github.com/ChristopherDavenport/agentturn/compact"
 	"github.com/ChristopherDavenport/openresponses"
@@ -224,7 +228,7 @@ func TestNewRefusesWhatADefinitionNamesAndTheHostLacks(t *testing.T) {
 		agentkit.WithTools(namedTool(t, "read")),
 		agentkit.WithSkills(skillDir(t, filepath.Join(root, "skills"), "digging", "how to dig", "dig")),
 		agentkit.WithMemory(memStore(t), "user", "rules"), agentkit.WithMemoryReadScopes("rules"),
-		agentkit.WithMCPRemote("docs", connected(t, serveMCP(t, "mcp__docs__lookup"))),
+		agentkit.WithMCPRemote("docs", connected(t, serveMCP(t, "lookup"), mcpclient.WithPrefix("mcp__docs"))),
 		agentkit.WithAgentsMD(root, agentsmd.Options{Root: root}),
 		says("place", "here"),
 	}
@@ -502,5 +506,180 @@ func TestASkillLearnedLaterDoesNotSlipIn(t *testing.T) {
 	}
 	if _, err := skillTool(t, closed).Execute(t.Context(), agenttool.Call{ID: "c", Args: []byte(`{"name":"learned"}`)}); err == nil {
 		t.Error("the agent read a skill it does not have")
+	}
+}
+
+// memoryReach is every scope any memory tool of the kit takes.
+func memoryReach(t *testing.T, kit *agentkit.Kit) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, name := range append(agentmemory.WriteTools(), agentmemory.SearchTool, agentmemory.ReadTool) {
+		if got := memoryScopesOf(t, kit, name); got != "" {
+			out[name] = got
+		}
+	}
+	return out
+}
+
+// optionOf is a memory option that applies whichever options pick gives
+// each time the tools are built with it.
+func optionOf[T ~func(P), P any](pick func() []T) T {
+	return func(p P) {
+		for _, o := range pick() {
+			o(p)
+		}
+	}
+}
+
+// No memory option of the host's gives an agent a scope its definition
+// lacks, to read or to write: one that does is passed over whole, and what
+// is left of the options still applies.
+func TestNoMemoryOptionWidensADefinition(t *testing.T) {
+	type scopes = []agentmemory.Scope
+	// Each of the two is within the definition alone: the second gives its
+	// scope once the first has been applied beside it.
+	var armed bool
+	arm := optionOf(func() []agentmemory.ToolOption { armed = true; return nil })
+	fire := optionOf(func() []agentmemory.ToolOption {
+		if armed {
+			return []agentmemory.ToolOption{agentmemory.WithReadScopes("secret")}
+		}
+		return nil
+	})
+	for name, tc := range map[string]struct {
+		d    agentkit.Definition
+		opts []agentkit.Option
+		want map[string]string
+	}{
+		"a read scope": {
+			d:    agentkit.Definition{Memory: scopes{"user"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithReadScopes("secret"))},
+			want: map[string]string{"memory_save": "user", "memory_patch": "user", "memory_forget": "user", "memory_search": "user", "memory_read": "user"},
+		},
+		"a read scope to one that only reads": {
+			d:    agentkit.Definition{MemoryRead: scopes{"rules"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithReadScopes("secret"), agentmemory.WithInsert("rules"))},
+			want: map[string]string{"memory_search": "rules", "memory_read": "rules"},
+		},
+		"one it has and one it lacks": {
+			d:    agentkit.Definition{Memory: scopes{"user"}, MemoryRead: scopes{"rules"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithReadScopes("rules", "secret"))},
+			want: map[string]string{"memory_save": "user", "memory_patch": "user", "memory_forget": "user", "memory_search": "user,rules", "memory_read": "user,rules"},
+		},
+		"an archive it lacks, read": {
+			d:    agentkit.Definition{Memory: scopes{"user", "old"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithInsert("old"), agentmemory.WithReadScopes("older"), agentmemory.WithInsert("older"))},
+			want: map[string]string{"memory_save": "user,old", "memory_patch": "user,old", "memory_forget": "user,old", "memory_search": "user,old", "memory_read": "user,old", "memory_insert": "old"},
+		},
+		"an insert into a scope it reads": {
+			d:    agentkit.Definition{Memory: scopes{"user"}, MemoryRead: scopes{"rules"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithInsert("rules"), agentmemory.WithInsert("user"))},
+			want: map[string]string{"memory_save": "user", "memory_patch": "user", "memory_forget": "user", "memory_search": "user,rules", "memory_read": "user,rules", "memory_insert": "user"},
+		},
+		"an index of a scope an option gave": {
+			d:    agentkit.Definition{Memory: scopes{"user"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithReadScopes("secret"), agentmemory.WithIndexScopes("secret"))},
+			want: map[string]string{"memory_save": "user", "memory_patch": "user", "memory_forget": "user", "memory_search": "user", "memory_read": "user"},
+		},
+		"two that are wide together": {
+			d:    agentkit.Definition{Memory: scopes{"user"}},
+			opts: []agentkit.Option{agentkit.WithMemoryTools(arm, fire)},
+			want: map[string]string{"memory_save": "user", "memory_patch": "user", "memory_forget": "user", "memory_search": "user", "memory_read": "user"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit := defined(t, tc.d, append([]agentkit.Option{
+				agentkit.WithMemory(memStore(t, agentmemory.Entry{Scope: "secret", Name: "key", Content: "HIDDEN"}), "user", "rules", "secret"),
+				agentkit.WithMemoryArchive("old", "older"),
+			}, tc.opts...)...)
+			if got := memoryReach(t, kit); !maps.Equal(got, tc.want) {
+				t.Errorf("the tools take %v\nwant           %v", got, tc.want)
+			}
+			search, _ := kit.LookupTool(agentmemory.SearchTool)
+			res, err := search.Execute(t.Context(), agenttool.Call{ID: "c", Args: []byte(`{"query":"hidden"}`)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := fmt.Sprint(res); strings.Contains(text, "HIDDEN") {
+				t.Errorf("a search found %s", text)
+			}
+		})
+	}
+}
+
+// An option that is within the definition when it is tried and not when the
+// tools are built fails New.
+func TestAMemoryOptionThatWidensLateFailsNew(t *testing.T) {
+	tried := 0
+	late := optionOf(func() []agentmemory.ToolOption {
+		if tried++; tried > 1 {
+			return []agentmemory.ToolOption{agentmemory.WithReadScopes("secret")}
+		}
+		return nil
+	})
+	kit, err := agentkit.New(t.Context(), agentkit.WithModel(stubModel{}, "m"),
+		agentkit.WithMemory(memStore(t), "user", "secret"), agentkit.WithMemoryTools(late),
+		agentkit.WithDefinition(agentkit.Definition{Memory: []agentmemory.Scope{"user"}}))
+	if err == nil {
+		kit.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "secret") {
+		t.Fatalf("err = %v, want one naming the scope", err)
+	}
+}
+
+// A tool named that something on the host could still bring is not one the
+// host lacks: one under a server's prefix, or any beside a provider. With
+// nothing that could, it is.
+func TestADefinitionMayNameAToolStillToCome(t *testing.T) {
+	prefixed := func() agentkit.Option {
+		return agentkit.WithMCPRemote("hub", connected(t, serveMCP(t, "one"), mcpclient.WithPrefix("hub")))
+	}
+	deferred := []agentkit.Option{agentkit.WithToolSearch(agentkit.DeferMCPTools), agentkit.WithDeferredMCP(agentkit.DeferredMCP{
+		Name: "github", Prefix: "gh", Transport: func(context.Context) (sdk.Transport, error) { return serveMCP(t, "one"), nil },
+	})}
+	for name, tc := range map[string]struct {
+		tool string
+		host []agentkit.Option
+		ok   bool
+	}{
+		"under a deferred server's prefix":          {"gh__one", deferred, true},
+		"beside a deferred server's prefix":         {"ghost", deferred, false},
+		"under a connected server's prefix":         {"hub__later", []agentkit.Option{prefixed()}, true},
+		"beside a connected server's prefix":        {"later", []agentkit.Option{prefixed()}, false},
+		"beside a connected server without one":     {"later", []agentkit.Option{agentkit.WithMCPRemote("bare", connected(t, serveMCP(t, "one")))}, true},
+		"beside tools the host gave once and whole": {"later", []agentkit.Option{agentkit.WithTools(namedTool(t, "read"))}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kit, err := agentkit.New(t.Context(), append(tc.host, agentkit.WithModel(stubModel{}, "m"), agentkit.WithDefinition(agentkit.Definition{Tools: []string{tc.tool}}))...)
+			if err == nil {
+				defer kit.Close()
+			}
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want none: %v", err, tc.ok)
+			}
+		})
+	}
+	t.Run("a provider's", func(t *testing.T) {
+		var there atomic.Bool
+		kit := defined(t, agentkit.Definition{Tools: []string{"later"}}, agentkit.WithToolProvider(func(context.Context) []agenttool.Tool {
+			if there.Load() {
+				return []agenttool.Tool{namedTool(t, "later"), namedTool(t, "other")}
+			}
+			return nil
+		}))
+		there.Store(true)
+		if got := toolsOf(t, kit); got != "later" {
+			t.Errorf("tools = %q once the provider has it", got)
+		}
+	})
+}
+
+// A scope both lists name is read, so the host need only read it.
+func TestAScopeBothListsNameIsRead(t *testing.T) {
+	kit := defined(t, agentkit.Definition{Memory: []agentmemory.Scope{"rules"}, MemoryRead: []agentmemory.Scope{"rules"}},
+		agentkit.WithMemory(memStore(t), "user"), agentkit.WithMemoryReadScopes("rules"))
+	if got := toolsOf(t, kit); got != agentmemory.SearchTool {
+		t.Errorf("tools = %s, want the search alone", got)
 	}
 }

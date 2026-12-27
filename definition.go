@@ -2,6 +2,7 @@ package agentkit
 
 import (
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -52,6 +53,8 @@ type Definition struct {
 
 	// Tools are tools by name, of any source but skills and memory, whose
 	// tools come with those. A server's tool can be named without its server.
+	// A tool that runs another agent, [WithChildAgent]'s or one of
+	// [WithDeferredTools], leads to an agent this definition does not bound.
 	Tools []string `json:"tools,omitempty"`
 	// Servers are MCP servers by name, a label less its "mcp:". One brings
 	// all its tools, now and later, its instructions and its resources.
@@ -61,9 +64,10 @@ type Definition struct {
 	Skills []string `json:"skills,omitempty"`
 
 	// Memory are the scopes the agent reads and writes, MemoryRead those it
-	// only reads, whether or not Memory names them too. The block shows both, and every memory tool is over them
-	// alone; with none to write there are no tools that write. An archive of
-	// the host's, [WithMemoryArchive], is one in Memory too.
+	// only reads, whether or not Memory names them too. The block shows both,
+	// and every memory tool is over them alone; with none to write there are
+	// no tools that write. An archive of the host's, [WithMemoryArchive], is
+	// one in Memory too.
 	Memory     []agentmemory.Scope `json:"memory,omitempty"`
 	MemoryRead []agentmemory.Scope `json:"memory_read,omitempty"`
 
@@ -82,6 +86,8 @@ type Definition struct {
 //   - Tools: those maker has, or that are a tool of a server maker has,
 //     "mcp__<server>__<tool>". A name that two servers could have made, one
 //     with "__" or a "_" at an end in either half, is let through by no server.
+//     A server's name and the prefix of its tools must be the same, "mcp__"
+//     apart, or Within cannot tell whose a tool is.
 //   - Servers: those maker has. A maker with single tools of a server does
 //     not have the server, whose name would bring the rest.
 //   - Skills: those maker has, by name. [AllSkills] in maker lets each name
@@ -151,16 +157,20 @@ func toolOf(server, name string) bool {
 //
 // New applies d after every option, wherever it stands among them, and
 // refuses a name the host does not have: a part, a skill, a memory scope, a
-// server, or a tool. A server's tools change while it runs, so a tool named
-// "mcp__…" is not missed: it is offered once there is one. [WithName] and
-// [WithInstructions] beside d are refused, since d says both; [WithMaxTurns]
-// is a bound d's own can lower.
+// server, or a tool. A tool is refused only when nothing on the host could
+// still bring it: not one named "mcp__…", one under a server's prefix, or any
+// beside a server with no prefix or a [WithToolProvider]. One that never
+// comes is not reported; a host that wants to know compares d with
+// [Kit.Tools]. [WithName] and [WithInstructions] beside d are refused, since
+// d says both; [WithMaxTurns] is a bound d's own can lower. d's Model and
+// Effort are not read: the host finds them and passes [WithModel] and
+// [WithReasoning].
 //
 // The options that say how memory is rendered and what its tools do,
 // [WithMemoryRender] and [WithMemoryTools], apply to the scopes d has: one
-// that needs a scope d does not have, agentmemory.WithInsert or
-// agentmemory.WithScopeIndex of it, is passed over whole, so a host gives
-// one option a scope.
+// that needs or gives a scope d does not have, agentmemory.WithInsert,
+// WithReadScopes or WithScopeIndex of it, is passed over whole, so a host
+// gives one option a scope. New fails if the tools take another all the same.
 //
 // A server [WithMCP] or [WithMCPTransport] names is dialed whether or not d
 // has it. One that several agents share is given with [WithMCPRemote].
@@ -282,7 +292,6 @@ func (s *settings) defineSkills() error {
 	d := s.definition
 	if len(d.Skills) == 0 {
 		s.skillDirs, s.skillSources, s.skillGrants = nil, nil, false
-		return nil
 	}
 	return nil // the catalogue is not discovered yet: [settings.undefined]
 }
@@ -298,7 +307,7 @@ func (s *settings) defineMemory() error {
 		writable, shown, archive = s.writableScopes(), s.renderScopes(), s.archiveScopes()
 	}
 	err := errors.Join(
-		lacks("memory scope to write", d.Memory, func(sc agentmemory.Scope) bool { return slices.Contains(writable, sc) }),
+		lacks("memory scope to write", keep(d.Memory, d.writes), func(sc agentmemory.Scope) bool { return slices.Contains(writable, sc) }),
 		lacks("memory scope to read", d.MemoryRead, func(sc agentmemory.Scope) bool { return slices.Contains(shown, sc) }),
 	)
 	if err != nil {
@@ -308,7 +317,8 @@ func (s *settings) defineMemory() error {
 	s.memArchive = keep(d.Memory, func(sc agentmemory.Scope) bool { return d.writes(sc) && slices.Contains(archive, sc) })
 	s.memRead = keep(d.MemoryRead, func(agentmemory.Scope) bool { return true })
 
-	// The host's options for the scopes the agent has.
+	// The host's options for the scopes the agent has: buildMemoryTools
+	// fails with one that needs another or gives one.
 	render, tools := s.memRender, s.memTools
 	s.memRender, s.memTools = nil, nil
 	for _, o := range render {
@@ -321,6 +331,42 @@ func (s *settings) defineMemory() error {
 		s.memTools = append(s.memTools, o)
 		if _, err := s.buildMemoryTools(); err != nil {
 			s.memTools = s.memTools[:len(s.memTools)-1]
+		}
+	}
+	return nil
+}
+
+// holdsMemory is the error of the tools that take a scope the agent does
+// not have, or write one it only reads; without a definition there is none.
+// The scopes are the ones the tool's schema lists, which agentmemory's tools
+// hold each call to. A tool that lists none is one the kit cannot vouch for.
+func (d *Definition) holdsMemory(tools []agenttool.Tool) error {
+	if d == nil {
+		return nil
+	}
+	for _, t := range tools {
+		type scopes struct {
+			Enum []agentmemory.Scope `json:"enum"`
+		}
+		var schema struct {
+			Properties struct {
+				Scope  scopes `json:"scope"`
+				Scopes struct {
+					Items scopes `json:"items"`
+				} `json:"scopes"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(t.Parameters(), &schema); err != nil {
+			return fmt.Errorf("agentkit: WithDefinition: reading the scopes of %s: %w", t.Name(), err)
+		}
+		takes := slices.Concat(schema.Properties.Scope.Enum, schema.Properties.Scopes.Items.Enum)
+		if len(takes) == 0 {
+			return fmt.Errorf("agentkit: WithDefinition: %s lists no memory scopes, so what it reaches is not known", t.Name())
+		}
+		for _, sc := range takes {
+			if !d.writes(sc) && (memoryWrites[t.Name()] || !slices.Contains(d.MemoryRead, sc)) {
+				return fmt.Errorf("agentkit: WithDefinition: a memory option gives %s the scope %q, which the definition does not have", t.Name(), sc)
+			}
 		}
 	}
 	return nil
@@ -372,15 +418,21 @@ func (s *settings) defineTools() error {
 
 // undefined is the error of the skills and tools the definition names that
 // the host turns out not to have, once New has built the kit from it.
-func (s *settings) undefined(cat *agentskill.Catalog) error {
+func (s *settings) undefined(cat *agentskill.Catalog, servers []mcpServer) error {
 	if s.definition == nil {
 		return nil
+	}
+	// A provider may bring any name later, a server any under its prefix.
+	toCome := func(name string) bool {
+		return len(s.toolProvide) > 0 ||
+			slices.ContainsFunc(s.deferredMCP, func(dv DeferredMCP) bool { return strings.HasPrefix(name, dv.prefix()+"__") }) ||
+			slices.ContainsFunc(servers, func(sv mcpServer) bool { return strings.HasPrefix(name, sv.remote.Name("")) })
 	}
 	return errors.Join(
 		lacks("skill", s.definition.Skills, func(name string) bool {
 			return name == AllSkills || cat != nil && slices.ContainsFunc(cat.Listed(), func(sk *agentskill.Skill) bool { return sk.ListedName() == name })
 		}),
-		lacks("tool", s.missedTools(), func(string) bool { return false }),
+		lacks("tool", s.missedTools(), toCome),
 	)
 }
 

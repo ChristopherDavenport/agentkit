@@ -10,7 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the host has: the parts, tools, MCP servers, skills and memory scopes it
   names, and no others. The host's filters still hold. A name the host does
   not have fails `New`; a server's tool, `mcp__…`, is matched each turn
-  instead. `WithAgentsMD` is two parts to a definition, the project's files
+  instead, and so is any other something on the host could still bring, one
+  under a server's prefix or beside a `WithToolProvider`. A memory option
+  that gives or needs a scope the definition lacks is passed over, and `New`
+  fails if the memory tools take one all the same. `WithAgentsMD` is two parts to a definition, the project's files
   (`agentsmd.PartID`) and the person's, `Options.Extra`
   (`PartAgentsMDPerson`).
 - Added: `Definition.Within(maker)`, the narrower of two definitions: what

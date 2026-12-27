@@ -1039,6 +1039,10 @@ func WithMCPTransport(t sdk.Transport, opts ...mcpclient.Option) Option {
 // it. The kit sets nothing on it, elicitation among them, and [Kit.Close]
 // leaves it open; once it is closed, the kit offers its tools no longer.
 //
+// Under a [Definition], name the server as its tools are prefixed: docs, for
+// one connected with mcpclient.WithPrefix("mcp__docs"), or
+// [Definition.Within] cannot tell whose a tool is.
+//
 // It is how the agents of one session share a server: each has a kit of
 // its own holding the same remote, and its own [WithToolFilter] over it. A
 // server another kit dialed is that kit's [Kit.MCP] and closes with it.

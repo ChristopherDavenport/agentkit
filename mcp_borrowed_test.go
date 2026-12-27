@@ -11,9 +11,9 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func connected(t *testing.T, tr sdk.Transport) *mcpclient.Remote {
+func connected(t *testing.T, tr sdk.Transport, opts ...mcpclient.Option) *mcpclient.Remote {
 	t.Helper()
-	remote, err := mcpclient.Connect(t.Context(), tr)
+	remote, err := mcpclient.Connect(t.Context(), tr, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}

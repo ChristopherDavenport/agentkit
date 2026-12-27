@@ -1838,7 +1838,9 @@ fewer options:
   `agentmemory.WriteTools`, with a usage paragraph of its own, since
   `agentmemory.Usage` tells the model to write. The options of
   `WithMemoryRender` and `WithMemoryTools` that `agentmemory.Tools` refuses
-  over those scopes are left out.
+  over those scopes are left out, and so are those with which a tool's
+  schema, `Parameters()`, lists a scope not named: agentmemory holds every
+  call to that list.
 - `WithDeferredMCP`: the servers named, and those a tool named is of.
 - `ToolProvider`: a filter ahead of `WithToolFilter`'s that keeps the tools
   named and those of a server named.

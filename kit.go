@@ -536,7 +536,7 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 	if err := k.build(ctx, &s); err != nil {
 		return fail(err)
 	}
-	if err := s.undefined(k.catalog); err != nil {
+	if err := s.undefined(k.catalog, k.mcpServers()); err != nil {
 		return fail(err)
 	}
 	if err := k.settleHeld(ctx, &s); err != nil {
@@ -1496,7 +1496,8 @@ func (k *Kit) memoryTools(s *settings) ([]agenttool.Tool, error) {
 // buildMemoryTools is agentmemory's tools over the scopes the options
 // give, opts ahead of [settings.memToolOptions]. With scopes to read alone,
 // which agentmemory has no tool set for, it is the ones that read of a set
-// over them.
+// over them. Under a definition they take its scopes and no others, or it
+// is an error.
 func (s *settings) buildMemoryTools(opts ...agentmemory.ToolOption) (tools []agenttool.Tool, err error) {
 	for _, a := range s.archiveScopes() {
 		if slices.Contains(s.memScopes, a) || slices.Contains(s.memRead, a) {
@@ -1523,7 +1524,7 @@ func (s *settings) buildMemoryTools(opts ...agentmemory.ToolOption) (tools []age
 	if readOnly {
 		tools = slices.DeleteFunc(tools, func(t agenttool.Tool) bool { return memoryWrites[t.Name()] })
 	}
-	return tools, nil
+	return tools, s.definition.holdsMemory(tools)
 }
 
 // pendingWrite is a memory write [Kit.writeAsRendered] has handed its
