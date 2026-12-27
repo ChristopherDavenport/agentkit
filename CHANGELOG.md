@@ -5,6 +5,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+- Added: `WithMCPRemote(name, remote)`: a kit offers an MCP server that is
+  connected already, labelled `mcp:<name>`, and does not close it, so the
+  kits of several agents share one connection, each with a `WithToolFilter`
+  of its own. It is counted with `WithMCP`'s servers in `MCPConnectError.Index`.
+- Changed: a kit stops offering the tools of an MCP server somebody else
+  closed, `Remote.State` saying `StateClosed`, as it does its own at `Close`.
 - Changed: requires agentturn and agentturn/session v0.0.65, agenttool
   and agenttool/mcpclient v0.0.50, agentsession v0.0.48 and
   openresponses v0.0.27.

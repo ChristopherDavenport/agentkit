@@ -127,7 +127,7 @@ func (k *Kit) addMCP(ctx context.Context, d mcpDial) (string, error) {
 	return label, nil
 }
 
-// MCPServer is one MCP server the kit dialed: its label, as [Kit.Tools]
+// MCPServer is one MCP server the kit holds: its label, as [Kit.Tools]
 // and a [Conflict] name it, and its remote.
 type MCPServer struct {
 	Label  string
@@ -142,9 +142,9 @@ type MCPServer struct {
 // tools, its resources, prompts and instructions, through the remote,
 // as a product that dialed the servers by hand holds them; a
 // notification handler goes in when the server is dialed, through
-// [mcpclient.WithClientOptions]. The remotes are the kit's: a product
-// must not close one, and treats it as gone after RemoveMCP or
-// [Kit.Close]. It is empty after Close.
+// [mcpclient.WithClientOptions]. The remotes are the kit's, but for one
+// [WithMCPRemote] gave: a product must not close one, and treats it as
+// gone after RemoveMCP or [Kit.Close]. It is empty after Close.
 func (k *Kit) MCPServers() []MCPServer {
 	k.mcpMu.Lock()
 	defer k.mcpMu.Unlock()

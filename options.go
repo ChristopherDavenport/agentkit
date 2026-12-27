@@ -185,11 +185,16 @@ func (d deferred) label(i int) string {
 	return s
 }
 
-// mcpDial is one MCP server to connect to.
+// mcpDial is one MCP server to connect to, or, with a name, one that is
+// connected already, [WithMCPRemote]'s.
 type mcpDial struct {
 	command   string
 	transport sdk.Transport
 	opts      []mcpclient.Option
+
+	borrowed bool
+	name     string
+	remote   *mcpclient.Remote
 }
 
 // WithName sets [agentturn.Config.Name] and Description: how the agent
@@ -1017,6 +1022,25 @@ func WithMCP(command string, opts ...mcpclient.Option) Option {
 func WithMCPTransport(t sdk.Transport, opts ...mcpclient.Option) Option {
 	return func(s *settings) {
 		s.mcp = append(s.mcp, mcpDial{transport: t, opts: opts})
+	}
+}
+
+// WithMCPRemote offers the tools of an MCP server the product has
+// connected already, labelled "mcp:<name>"; a name takes letters,
+// digits, '-' and '_', as a [DeferredMCP]'s does. In the kit it is a
+// server like those of [WithMCP] beside it, at its place among them in the
+// order given: its tools, its instructions, its resources under
+// [WithMCPResourceTools], [WithToolFilter], [WithToolSearch] and
+// [Kit.MCPServers] go by the label. The connection stays whoever's made
+// it. The kit sets nothing on it, elicitation among them, and [Kit.Close]
+// leaves it open; once it is closed, the kit offers its tools no longer.
+//
+// It is how the agents of one session share a server: each has a kit of
+// its own holding the same remote, and its own [WithToolFilter] over it. A
+// server another kit dialed is that kit's [Kit.MCP] and closes with it.
+func WithMCPRemote(name string, remote *mcpclient.Remote) Option {
+	return func(s *settings) {
+		s.mcp = append(s.mcp, mcpDial{borrowed: true, name: name, remote: remote})
 	}
 }
 

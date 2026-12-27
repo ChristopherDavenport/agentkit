@@ -34,9 +34,9 @@ and no fold is recorded.
 | `Model`, `ModelName` | `WithModel` | assign them; the kit builds no adapter, so a model that is an `openresponses.ClientAdapter` over a provider's own API is the product's `client.AsAdapter(openresponses.WithIssuer(name))`, which leaves out an item another issuer stamped that the loop keeps (`Config.Model`'s doc; openresponses v0.0.24) |
 | `Request`, `RequestExtra`, `Reasoning`, `Text`, `MaxTurns`, `Filter` | `WithRequest`, `WithRequestExtra`, `WithReasoning`, `WithText`, `WithMaxTurns`, `WithFilter` | assign them; the kit copies them through and owns no member of any |
 | `Retry`, `ToolExecution`, `MaxParallelTools` | `WithRetry`, `WithToolExecution`, `WithMaxParallelTools` | assign them; the kit contests none of them and reads none of them |
-| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
+| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
-| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
+| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
 | `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` — see below |
 | `BeforeModelCall` | `WithMemory`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
 | `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
@@ -693,6 +693,10 @@ leaving it out of `remotes`) or `New` fails.
 `Kit.MCPServers()` and `Kit.MCP(label)` hand back those remotes by
 label, which by hand are the ones the product dialed and holds, for a
 server's resources, prompts and instructions: the kit's to close.
+
+`WithMCPRemote(name, remote)` is the same list with a remote the product
+connected and closes itself, so several agents' configs may each append
+`remote.Tools()`, filtered as each likes.
 
 `Kit.AddMCP` and `Kit.AddMCPTransport` connect a server after `New`,
 the same way, and `Kit.RemoveMCP` closes one. By hand they are a list

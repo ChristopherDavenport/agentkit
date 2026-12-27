@@ -141,8 +141,11 @@ type Kit struct {
 	remotes []*mcpclient.Remote
 	// remoteLabels are the labels of remotes, by position.
 	remoteLabels []string
-	added        []addedMCP
-	mcpNext      int
+	// borrowed are those of remotes that WithMCPRemote gave, which Close
+	// leaves open.
+	borrowed []*mcpclient.Remote
+	added    []addedMCP
+	mcpNext  int
 	// deferredMCP is WithDeferredMCP's servers, in the order given, set
 	// by New and not changed after.
 	deferredMCP []*deferredServer
@@ -834,6 +837,12 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 	k.mcpElicit, k.mcpNext = s.elicitor != nil || s.questionEvents, len(s.mcp)
 	k.mcpResources = s.mcpResources
 	for i, d := range s.mcp {
+		if d.borrowed {
+			if err := k.borrow(d); err != nil {
+				return err
+			}
+			continue
+		}
 		remote, err := k.connect(ctx, d, i)
 		if err != nil {
 			var ce MCPConnectError
@@ -853,6 +862,23 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 	return nil
 }
 
+// borrow takes the connected server WithMCPRemote gave.
+func (k *Kit) borrow(d mcpDial) error {
+	label := "mcp:" + d.name
+	switch {
+	case !validServerName(d.name):
+		return fmt.Errorf("agentkit: WithMCPRemote: %q is not a server name; it takes letters, digits, '-' and '_'", d.name)
+	case d.remote == nil:
+		return fmt.Errorf("agentkit: WithMCPRemote: the server %q has no remote", d.name)
+	case slices.Contains(k.remoteLabels, label) || k.deferredByLabel(label):
+		return fmt.Errorf("agentkit: WithMCPRemote: two servers named %q", d.name)
+	}
+	k.remotes = append(k.remotes, d.remote)
+	k.remoteLabels = append(k.remoteLabels, label)
+	k.borrowed = append(k.borrowed, d.remote)
+	return nil
+}
+
 // connect dials one server. i is its position among every server the
 // kit has been given, from zero; its label numbers it from one.
 func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote, error) {
@@ -868,8 +894,9 @@ func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote,
 // target does not match.
 //
 // Index is the server's 0-based position among the servers given by
-// [WithMCP] and [WithMCPTransport], counted together in option order:
-// the number in the label (#N) minus one. A server [Kit.AddMCP] adds is
+// [WithMCP], [WithMCPTransport] and [WithMCPRemote], counted together in
+// option order: the number in the label (#N) minus one. A server
+// [Kit.AddMCP] adds is
 // numbered on from the last of those (the number is given back when its
 // connect fails or it is removed last), and its Index is that number
 // minus one. A [DeferredMCP] is not counted among them: its Index is -1
@@ -941,7 +968,7 @@ func (k *Kit) remoteSource(label string, remote *mcpclient.Remote) source {
 		// A closed remote still holds the list it last fetched, and
 		// offering the model a tool whose session is gone is worse than
 		// offering it nothing: the call reaches the loop and fails there.
-		if k.closed.Load() {
+		if state, _ := remote.State(); k.closed.Load() || state == mcpclient.StateClosed {
 			return nil
 		}
 		if k.mcpResources {
@@ -4421,7 +4448,8 @@ func (k *Kit) MemoryManifest() agentmemory.Manifest {
 }
 
 // Close releases what [New] opened, joining the errors: every MCP
-// client, those [Kit.AddMCP] connected and those New dialed, closed
+// client, those [Kit.AddMCP] connected and those New dialed but not one
+// [WithMCPRemote] gave, closed
 // together and each ending the calls in flight to its server with
 // [mcpclient.ErrClosed], as agenttool v0.0.15's close does, so Close
 // returns within a few seconds and not when the calls finish. The
@@ -4443,7 +4471,8 @@ func (k *Kit) Close() error {
 		k.cancelClose()
 	}
 	k.mcpMu.Lock()
-	added, remotes := k.added, k.remotes
+	added := k.added
+	remotes := slices.DeleteFunc(k.remotes, func(r *mcpclient.Remote) bool { return slices.Contains(k.borrowed, r) })
 	k.added, k.remotes, k.remoteLabels = nil, nil, nil
 	// The deferred servers' are closed as New's are, ahead of them in the
 	// list and so after them in the errors.
