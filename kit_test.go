@@ -1663,10 +1663,6 @@ func TestMemoryScopesToolsCannotBuildAreAnErrorNotAPanic(t *testing.T) {
 			agentkit.WithMemory(memStore(t), "user", "project"),
 			agentkit.WithMemoryTools(agentmemory.WithReadScopes("project")),
 		},
-		"every scope read-only": {
-			agentkit.WithMemory(memStore(t), "project"),
-			agentkit.WithMemoryReadScopes("project"),
-		},
 		"no scope at all": {
 			agentkit.WithMemory(memStore(t)),
 		},

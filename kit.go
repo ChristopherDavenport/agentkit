@@ -70,7 +70,9 @@ import (
 // That is the right sharing for concurrent runs of one agent, in one
 // conversation or in many, and the wrong sharing for two different
 // agents, each with its own instructions, which want two prompts, two
-// manifests and usually two sessions. Give each of those its own kit.
+// manifests and usually two sessions. Give each of those its own kit,
+// built from the options they share and a [Definition] of each,
+// [WithDefinition].
 //
 // # Handoffs
 //
@@ -94,6 +96,8 @@ import (
 // the sender's.
 type Kit struct {
 	cfg agentturn.Config
+	// definition is [WithDefinition]'s, nil without it.
+	definition *Definition
 	// questionEvents is [WithQuestionEvents]: cfg's ToolElicitor is
 	// [Kit.questions], which [Kit.Control] gives an agent without one.
 	questionEvents bool
@@ -141,8 +145,11 @@ type Kit struct {
 	remotes []*mcpclient.Remote
 	// remoteLabels are the labels of remotes, by position.
 	remoteLabels []string
-	added        []addedMCP
-	mcpNext      int
+	// borrowed are those of remotes that WithMCPRemote gave, which Close
+	// leaves open.
+	borrowed []*mcpclient.Remote
+	added    []addedMCP
+	mcpNext  int
 	// deferredMCP is WithDeferredMCP's servers, in the order given, set
 	// by New and not changed after.
 	deferredMCP []*deferredServer
@@ -178,7 +185,7 @@ type Kit struct {
 	// childSeq numbers the scopes of child agents run with no recording.
 	childSeq atomic.Uint64
 	// scopes is the registry of child agents' grant scopes, linked under
-	// their conversation's whenever the kit has an engine, which
+	// their conversation's, which
 	// RevokeSkillGrants ends with the conversation.
 	scopes childScopes
 
@@ -206,6 +213,10 @@ type Kit struct {
 	// ReloadSkills, newest first, which an agent not yet handed the new
 	// config still starts its runs with.
 	earlier [][]Part
+	// sent is the last renders the kit's own requests were sent, newest
+	// first, which PartsFor recognises: the contexts of one kit render at
+	// once, and each is recorded after another may have rendered.
+	sent []sentRender
 	// children are the compositions Kit.ChildConfig made, by the child's
 	// prompt and the groups it takes, which PartsFor recognises. Those
 	// made during New are pinned; recent holds the keys of the runtime
@@ -275,6 +286,8 @@ type Kit struct {
 	// see memoryTools.
 	memReader  string
 	readOnDrop bool
+	// memServed is WithMemoryServer's store, nil without.
+	memServed *servedMemory
 	// rendered is each run's last render, keyed by the run's ID, which is
 	// what a memory write is based on for a call in that run: the block its
 	// model composed from, not whichever run rendered last. saveBase is
@@ -332,17 +345,17 @@ type Kit struct {
 	// ChildConfig made, under a held Refresh; see Kit.childInstructions.
 	heldChild func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender
 
-	// compact is the compaction transform the kit built, nil without
-	// one, which folds for every conversation with no budget of its own;
-	// Control.Compact asks it to fold. newCompact builds another with
-	// the same options at a budget, and ownCompact, guarded by cmu, is
-	// the transform of each conversation given a budget of its own by
-	// [Kit.SetCompactionBudgetFor], keyed by [Kit.GrantScope], the last
-	// renderedRuns given one.
-	compact    *compact.Transform
-	newCompact func(budget int) *compact.Transform
+	// newCompact builds a compaction transform with the kit's options,
+	// nil without compaction. A transform remembers the fold of one
+	// transcript, so there is one for each conversation, folders, keyed by
+	// [Kit.GrantScope]. budgets are [Kit.SetCompactionBudgetFor]'s, keyed
+	// the same way, and allBudget [Kit.SetCompactionBudget]'s, nil until
+	// it is called. cmu guards them.
+	newCompact func() *compact.Transform
 	cmu        sync.Mutex
-	ownCompact bounded[*compact.Transform]
+	folders    bounded[*compact.Transform]
+	budgets    bounded[int]
+	allBudget  *int
 
 	// recmu guards recorded, the manifest last written to each session
 	// and the entry that holds it, keyed by the session's ID, and is held
@@ -369,6 +382,10 @@ type Kit struct {
 type memoryRender struct {
 	man     agentmemory.Manifest
 	dropped bool
+	// own is what the run's writes through a memory server left the entries
+	// as since the render, by part ID, guarded by mu and shared by every copy
+	// of the render; nil for one no run made.
+	own map[string]ownWrite
 }
 
 // recordedManifest is a manifest the kit wrote to a session, or found in
@@ -458,6 +475,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 	if s.model == nil {
 		return nil, fmt.Errorf("agentkit: %w; pass WithModel", agentturn.ErrNoModel)
 	}
+	if err := s.define(); err != nil {
+		return nil, err
+	}
 	if s.policySet && s.engine != nil {
 		return nil, errors.New("agentkit: WithPolicy and WithEngine both set; the kit builds an engine or is given one")
 	}
@@ -490,7 +510,7 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		s.verdicts = chainVerdicts(observe, s.verdicts)
 	}
 
-	k := &Kit{memory: s.memStore != nil, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
+	k := &Kit{definition: s.definition, memory: s.memStore != nil, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
 	if k.now == nil {
 		k.now = time.Now
 	}
@@ -513,6 +533,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 	if err := k.dial(ctx, &s); err != nil {
 		return fail(err)
 	}
+	if err := k.dialMemory(ctx, &s); err != nil {
+		return fail(err)
+	}
 	if err := k.assemble(ctx, &s); err != nil {
 		return fail(err)
 	}
@@ -520,6 +543,9 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		return fail(err)
 	}
 	if err := k.build(ctx, &s); err != nil {
+		return fail(err)
+	}
+	if err := s.undefined(k.catalog, k.mcpServers()); err != nil {
 		return fail(err)
 	}
 	if err := k.settleHeld(ctx, &s); err != nil {
@@ -782,14 +808,14 @@ func (k *Kit) assemble(ctx context.Context, s *settings) error {
 	}
 
 	if s.agentsMDSet {
-		part, om, err := agentsMDPart(s, share(s.budget, avail))
+		group, om, err := agentsMDParts(s, share(s.budget, avail))
 		if err != nil {
 			return err
 		}
-		parts[agentsmd.PartID] = single(part)
+		parts[agentsmd.PartID] = group
 		k.omitted = append(k.omitted, om...)
 		if s.budget > 0 {
-			avail -= int64(len(part.Text))
+			avail -= int64(len(agentsession.JoinInstructions(group)))
 		}
 	}
 	if s.memStore != nil {
@@ -834,6 +860,12 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 	k.mcpElicit, k.mcpNext = s.elicitor != nil || s.questionEvents, len(s.mcp)
 	k.mcpResources = s.mcpResources
 	for i, d := range s.mcp {
+		if d.borrowed {
+			if err := k.borrow(d); err != nil {
+				return err
+			}
+			continue
+		}
 		remote, err := k.connect(ctx, d, i)
 		if err != nil {
 			var ce MCPConnectError
@@ -853,6 +885,23 @@ func (k *Kit) dial(ctx context.Context, s *settings) error {
 	return nil
 }
 
+// borrow takes the connected server WithMCPRemote gave.
+func (k *Kit) borrow(d mcpDial) error {
+	label := "mcp:" + d.label(0)
+	switch {
+	case !validServerName(d.name):
+		return fmt.Errorf("agentkit: WithMCPRemote: %q is not a server name; it takes letters, digits, '-' and '_'", d.name)
+	case d.remote == nil:
+		return fmt.Errorf("agentkit: WithMCPRemote: the server %q has no remote", d.name)
+	case slices.Contains(k.remoteLabels, label) || k.deferredByLabel(label):
+		return fmt.Errorf("agentkit: WithMCPRemote: two servers named %q", d.name)
+	}
+	k.remotes = append(k.remotes, d.remote)
+	k.remoteLabels = append(k.remoteLabels, label)
+	k.borrowed = append(k.borrowed, d.remote)
+	return nil
+}
+
 // connect dials one server. i is its position among every server the
 // kit has been given, from zero; its label numbers it from one.
 func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote, error) {
@@ -868,8 +917,9 @@ func (k *Kit) connect(ctx context.Context, d mcpDial, i int) (*mcpclient.Remote,
 // target does not match.
 //
 // Index is the server's 0-based position among the servers given by
-// [WithMCP] and [WithMCPTransport], counted together in option order:
-// the number in the label (#N) minus one. A server [Kit.AddMCP] adds is
+// [WithMCP], [WithMCPTransport] and [WithMCPRemote], counted together in
+// option order: the number in the label (#N) minus one. A server
+// [Kit.AddMCP] adds is
 // numbered on from the last of those (the number is given back when its
 // connect fails or it is removed last), and its Index is that number
 // minus one. A [DeferredMCP] is not counted among them: its Index is -1
@@ -941,7 +991,7 @@ func (k *Kit) remoteSource(label string, remote *mcpclient.Remote) source {
 		// A closed remote still holds the list it last fetched, and
 		// offering the model a tool whose session is gone is worse than
 		// offering it nothing: the call reaches the loop and fails there.
-		if k.closed.Load() {
+		if state, _ := remote.State(); k.closed.Load() || state == mcpclient.StateClosed {
 			return nil
 		}
 		if k.mcpResources {
@@ -1012,6 +1062,9 @@ func (t *stderrTail) String() string {
 // type, and a conflict between them that blamed the same string twice
 // would not tell an operator which of the two to prefix.
 func (d mcpDial) label(i int) string {
+	if d.borrowed {
+		return d.name
+	}
 	what := transportLabel(d.transport)
 	if fields := strings.Fields(d.command); len(fields) > 0 {
 		what = fields[0]
@@ -1422,15 +1475,56 @@ func offerReadIf(tools []agenttool.Tool, dropped bool) []agenttool.Tool {
 // writer, so nothing in it names a tool it does not offer.
 // agentmemory.Tools panics on scopes it cannot build over, and New is
 // the call documented to fail, so the panic is returned as an error.
-func (k *Kit) memoryTools(s *settings) (tools []agenttool.Tool, err error) {
+func (k *Kit) memoryTools(s *settings) ([]agenttool.Tool, error) {
+	tools, err := s.buildMemoryTools(agentmemory.WithRendered(k.writeManifest))
+	if err != nil {
+		return nil, err
+	}
+	k.memReader = agentmemory.SearchTool
+	isRead := func(t agenttool.Tool) bool { return t.Name() == agentmemory.ReadTool }
+	if slices.ContainsFunc(tools, isRead) {
+		k.memReader = agentmemory.ReadTool
+	} else {
+		reading, err := s.buildMemoryTools(agentmemory.WithRead())
+		if err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(reading, isRead); i >= 0 {
+			tools = append(tools, reading[i])
+			k.readOnDrop = true
+		}
+	}
+	if k.memServed != nil {
+		if tools, err = k.memServed.tools(tools); err != nil {
+			return nil, err
+		}
+	}
+	for i, t := range tools {
+		if memoryWrites[t.Name()] {
+			tools[i] = k.writeAsRendered(t)
+		}
+	}
+	return tools, nil
+}
+
+// buildMemoryTools is agentmemory's tools over the scopes the options
+// give, opts ahead of [settings.memToolOptions]. With scopes to read alone,
+// which agentmemory has no tool set for, it is the ones that read of a set
+// over them. Under a definition they take its scopes and no others, or it
+// is an error.
+func (s *settings) buildMemoryTools(opts ...agentmemory.ToolOption) (tools []agenttool.Tool, err error) {
 	for _, a := range s.archiveScopes() {
 		if slices.Contains(s.memScopes, a) || slices.Contains(s.memRead, a) {
 			return nil, fmt.Errorf("agentkit: memory scope %q is an archive and rendered; WithMemoryArchive names a scope the block never shows, so leave it out of WithMemory and WithMemoryReadScopes", a)
 		}
 	}
-	writable := s.writableScopes()
-	if len(writable) == 0 {
-		return nil, errors.New("agentkit: WithMemory has no writable scope; agentmemory's tools need one, so leave at least one scope out of WithMemoryReadScopes")
+	scopes := s.writableScopes()
+	readOnly := len(scopes) == 0
+	if readOnly {
+		scopes = s.readScopes()
+	}
+	if len(scopes) == 0 {
+		return nil, errors.New("agentkit: WithMemory has no scope; name one there or in WithMemoryReadScopes")
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -1440,25 +1534,11 @@ func (k *Kit) memoryTools(s *settings) (tools []agenttool.Tool, err error) {
 			}
 		}
 	}()
-	tools = agentmemory.Tools(s.memStore, writable,
-		append([]agentmemory.ToolOption{agentmemory.WithRendered(k.writeManifest)}, s.memToolOptions()...)...)
-	k.memReader = agentmemory.SearchTool
-	if slices.ContainsFunc(tools, func(t agenttool.Tool) bool { return t.Name() == agentmemory.ReadTool }) {
-		k.memReader = agentmemory.ReadTool
-	} else {
-		for _, t := range agentmemory.Tools(s.memStore, writable, append(s.memToolOptions(), agentmemory.WithRead())...) {
-			if t.Name() == agentmemory.ReadTool {
-				tools = append(tools, t)
-				k.readOnDrop = true
-			}
-		}
+	tools = agentmemory.Tools(s.memStore, scopes, append(opts, s.memToolOptions()...)...)
+	if readOnly {
+		tools = slices.DeleteFunc(tools, func(t agenttool.Tool) bool { return memoryWrites[t.Name()] })
 	}
-	for i, t := range tools {
-		if memoryWrites[t.Name()] {
-			tools[i] = k.writeAsRendered(t)
-		}
-	}
-	return tools, nil
+	return tools, s.definition.holdsMemory(tools)
 }
 
 // pendingWrite is a memory write [Kit.writeAsRendered] has handed its
@@ -1574,6 +1654,9 @@ func (k *Kit) writeAsRendered(t agenttool.Tool) agenttool.Tool {
 			// No render: not another conversation's, whose drop would
 			// refuse this write and whose hashes are not this model's.
 			r.man = agentmemory.Manifest{}
+		}
+		if k.memServed != nil {
+			return k.writeServed(ctx, t, call, r)
 		}
 		select {
 		case k.writeTurn <- struct{}{}:
@@ -1861,6 +1944,19 @@ func (k *Kit) buildHooks(s *settings) {
 		k.heldChild = func(ctx context.Context, c *childComposition, req *openresponses.Request, base []Part) *pinnedRender {
 			return k.heldFor(ctx, s, c, req, func(p *pinnedRender) []Part { return k.childCarried(c, base, p.carried) })
 		}
+	}
+	if k.memServed != nil {
+		changed := k.note
+		k.note = func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
+			items, err := k.staleNote(ctx, s)
+			if err != nil || changed == nil {
+				return items, err
+			}
+			more, err := changed(ctx, info)
+			return append(items, more...), err
+		}
+	}
+	if k.note != nil {
 		turn = append(turn, k.MemoryNote)
 	}
 	turn = append(turn, s.beforeTurn...)
@@ -1908,7 +2004,7 @@ func (k *Kit) buildHooks(s *settings) {
 		// options, so a restart does not ask again for the summary that
 		// failed before it.
 		opts = append(append(opts, s.compactOpts...), k.failedFold...)
-		build := func() *compact.Transform {
+		k.newCompact = func() *compact.Transform {
 			if s.compactor != nil {
 				return compact.New(s.compactor, opts...)
 			}
@@ -1918,15 +2014,6 @@ func (k *Kit) buildHooks(s *settings) {
 			}
 			return compact.NewLocal(model, opts...)
 		}
-		k.compact = build()
-		k.newCompact = func(budget int) *compact.Transform {
-			t := build()
-			t.SetBudget(budget)
-			return t
-		}
-		// Each call folds through its conversation's transform: its own,
-		// when Kit.SetCompactionBudgetFor gave it a budget, else the
-		// kit's.
 		transforms = append(transforms, func(ctx context.Context, tr agentturn.Transcript) (agentturn.Transcript, error) {
 			return k.compactionOf(ctx).Transform(ctx, tr)
 		})
@@ -1937,7 +2024,7 @@ func (k *Kit) buildHooks(s *settings) {
 // compactNext asks the compaction transform of the conversation on ctx
 // to fold on its next call, [Control.Compact].
 func (k *Kit) compactNext(ctx context.Context, instructions string) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
 	k.compactionOf(ctx).FoldNext(instructions)
@@ -1945,11 +2032,13 @@ func (k *Kit) compactNext(ctx context.Context, instructions string) error {
 }
 
 // compactionOf is the compaction transform of the conversation on ctx,
-// [Kit.GrantScope]: the one a budget of its own gave it, else the
-// kit's. A child agent's scope with none of its own takes its
-// conversation's, through the link [Kit.childRun] made from the child's
-// scope to its parent's, as it takes the kit's without one. The kit
-// has compaction.
+// [Kit.GrantScope], under its budget now. A child agent that is a call of
+// its conversation, [WithChildAgent]'s or a fork, folds through its
+// conversation's transform, whose fold a fork's transcript begins with,
+// unless it was given a budget of its own; one the host started,
+// [Kit.StartChild], is a conversation with a transform of its own,
+// [childScopes.start]. Either takes the budget of the nearest scope it is
+// linked under that has one, else the kit's. The kit has compaction.
 func (k *Kit) compactionOf(ctx context.Context) *compact.Transform {
 	scopes := []string{k.GrantScope(ctx)}
 	for {
@@ -1961,35 +2050,61 @@ func (k *Kit) compactionOf(ctx context.Context) *compact.Transform {
 	}
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
+	at := len(scopes) - 1
+	if i := slices.IndexFunc(scopes, func(s string) bool {
+		_, folds := k.folders.get(s)
+		_, bounded := k.budgets.get(s)
+		return folds || bounded || k.scopes.isStarted(s)
+	}); i >= 0 {
+		at = i
+	}
+	t := k.folderLocked(scopes[at])
+	budget := k.allBudget
 	for _, scope := range scopes {
-		if t, ok := k.ownCompact.get(scope); ok {
-			return t
+		if own, ok := k.budgets.get(scope); ok {
+			k.budgets.put(scope, own)
+			budget = &own
+			break
 		}
 	}
-	return k.compact
+	if budget != nil {
+		t.SetBudget(*budget)
+	}
+	return t
+}
+
+// folderLocked is the transform kept for scope, built when there is none.
+// It is put again, so the conversations that go on are the ones kept. The
+// caller holds cmu.
+func (k *Kit) folderLocked(scope string) *compact.Transform {
+	t, ok := k.folders.get(scope)
+	if !ok {
+		t = k.newCompact()
+	}
+	k.folders.put(scope, t)
+	return t
 }
 
 // SetCompactionBudget changes the budget of the kit's compaction, the
 // tokens [WithCompaction] or [WithCompactor] was given, while the
-// conversation goes on: [compact.Transform.SetBudget] on the kit's
-// transform, from its next call. A fold in flight keeps the budget it
-// began with, and the transform keeps the fold it made and the failed
-// fold it backs off from. 0 or less is no budget: only a fold asked
-// for, [Control.Compact] or the loop's retry after a context-length
-// refusal, is made. A host that sizes the budget from the model's
-// context window calls it when it switches the agent's model; the kit
-// does not know a model's window. The kit writes no entry for the
-// change, which is the host's setting to record; each fold's record
-// carries the budget it was made under. It is the budget of every
-// conversation the kit serves that has none of its own,
-// [Kit.SetCompactionBudgetFor]: the person's and an A2A caller's
-// alike, until one is given its own. Without compaction it returns
-// [ErrNoCompaction].
+// conversations go on: from the next call of every conversation that has
+// no budget of its own, [Kit.SetCompactionBudgetFor], and is under none
+// that has. A fold in flight keeps the budget it began with, and each
+// conversation keeps the fold it made and the failed fold it backs off
+// from. 0 or less is no budget: only a fold asked for, [Control.Compact]
+// or the loop's retry after a context-length refusal, is made. A host that
+// sizes the budget from the model's context window calls it when it
+// switches the agent's model; the kit does not know a model's window. The
+// kit writes no entry for the change, which is the host's setting to
+// record; each fold's record carries the budget it was made under. Without
+// compaction it returns [ErrNoCompaction].
 func (k *Kit) SetCompactionBudget(tokens int) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
-	k.compact.SetBudget(tokens)
+	k.cmu.Lock()
+	defer k.cmu.Unlock()
+	k.allBudget = &tokens
 	return nil
 }
 
@@ -2001,69 +2116,51 @@ func (k *Kit) SetCompactionBudget(tokens int) error {
 // model with another context window. 0 or less is no budget, as for
 // SetCompactionBudget: only a fold asked for is made.
 //
-// The first budget given a conversation gives it a compaction transform
-// of its own, built with the kit's options, so its folds no longer
-// share the kit's transform's memory of one fold: the next fold over
-// its budget summarises the older part of the transcript whole, since
-// the transform remembers no fold the kit's made for it, and from then
-// on the transform keeps its folds. A later budget for it is that
-// transform's [compact.Transform.SetBudget]. A fold in flight keeps
-// the budget it began with, under any of the three calls, and each
-// fold's record carries the budget its conversation's transform made
-// it under. A child agent run under a grant scope of its own,
-// [WithChildAgent] or [Kit.StartChild], whose config carries the kit's
-// Transform folds through its conversation's transform unless it is
-// given a budget of its own. [Control.Compact] asks the transform of its own
-// conversation to fold, so a conversation's own budget is set before
-// its first run: a Compact asked of it before then stays with the kit's
-// transform, and the next request of another conversation on it takes
-// the fold.
+// A fold in flight keeps the budget it began with, and each fold's record
+// carries the budget it was made under. A child agent run under the
+// conversation, [WithChildAgent] or [Kit.StartChild], whose config carries
+// the kit's Transform, folds under its conversation's budget unless it is
+// given one of its own.
 //
-// So a host pins the conversations that stay on one model, an A2A
-// caller's, with SetCompactionBudgetFor at their first run, and keeps
-// the conversation whose model it switches, the person's, on
-// [Kit.SetCompactionBudget], whose transform keeps that conversation's
-// fold across the switch. [Kit.ClearCompactionBudgetFor] returns a
-// conversation to the kit-wide budget and lets its transform go, when
-// it ends. The kit keeps the budgets of the last 1024 conversations
-// given one; a conversation past them, and its transform's memory, goes
-// back to the kit-wide budget, so a front that serves more sets the
-// budget again at each conversation's run. Without compaction it
-// returns [ErrNoCompaction].
+// [Kit.ClearCompactionBudgetFor] returns a conversation to the kit-wide
+// budget. The kit keeps the budgets of the last 1024 conversations given
+// one or folding under one; a conversation past them goes back to the
+// kit-wide budget, so a front that serves more sets the budget again at
+// each conversation's run. Without compaction it returns
+// [ErrNoCompaction].
 func (k *Kit) SetCompactionBudgetFor(scope string, tokens int) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
-	t, ok := k.ownCompact.get(scope)
-	if ok {
-		t.SetBudget(tokens)
-	} else {
-		t = k.newCompact(tokens)
-	}
-	k.ownCompact.put(scope, t)
+	k.budgets.put(scope, tokens)
+	k.folderLocked(scope)
 	return nil
 }
 
 // ClearCompactionBudgetFor returns the conversation whose grant scope is
 // scope to the kit-wide budget, [Kit.SetCompactionBudget], from its
-// next call, and drops the transform [Kit.SetCompactionBudgetFor] gave
-// it, with the fold that transform remembered and a [Control.Compact]
-// asked of it and not yet made: the kit's transform folds for it again,
-// summarising its older part whole at its next fold over the budget. A
-// fold in flight finishes under the transform it began on. A host
-// calls it when the conversation ends, so its transform's summaries
-// are not kept until 1024 other conversations push it out. A scope
-// with no budget of its own is left as it is. Without compaction it
-// returns [ErrNoCompaction].
+// next call, and drops the fold the kit remembers for it and a
+// [Control.Compact] asked of it and not yet made: its next fold over the
+// budget summarises its older part whole. A fold in flight finishes as it
+// began. A host calls it when a conversation ends, whether or not it had a
+// budget of its own, so its summaries are not kept until 1024 other
+// conversations push them out. Without compaction it returns
+// [ErrNoCompaction].
 func (k *Kit) ClearCompactionBudgetFor(scope string) error {
-	if k.compact == nil {
+	if k.newCompact == nil {
 		return ErrNoCompaction
 	}
+	under := k.scopes.descendants(scope)
 	k.cmu.Lock()
 	defer k.cmu.Unlock()
-	k.ownCompact.delete(scope)
+	k.budgets.delete(scope)
+	k.folders.delete(scope)
+	for _, sc := range under {
+		// One that folded under scope's budget starts from the options'.
+		k.folders.delete(sc)
+	}
 	return nil
 }
 
@@ -2260,12 +2357,12 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 				k.convDropped.put(conv, r.dropped)
 			}
 			if id := agentturn.RunIDFromContext(ctx); id != "" {
-				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped})
+				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped, own: map[string]ownWrite{}})
 			}
 		}
+		req.Instructions = k.keepSent()
 		k.mu.Unlock()
 
-		req.Instructions = agentsession.JoinInstructions(r.sent)
 		if r.dropped {
 			// No block and no word on the tools, so no tool that writes
 			// over what the block would have shown.
@@ -2275,6 +2372,27 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 		}
 		return nil
 	}
+}
+
+// sentRender is the instructions a request of the kit's own was sent:
+// their text, their parts and what the layers left out of them.
+type sentRender struct {
+	text    string
+	parts   []Part
+	omitted [][]Omission
+}
+
+// keepSent keeps the render in k.parts for [Kit.PartsFor] and returns its
+// text. The caller holds mu.
+func (k *Kit) keepSent() string {
+	r := sentRender{
+		text:    agentsession.JoinInstructions(k.parts),
+		parts:   k.parts,
+		omitted: [][]Omission{k.omitted, k.partOmitted, k.mcpOmitted, k.memOmitted},
+	}
+	old := slices.DeleteFunc(k.sent, func(s sentRender) bool { return s.text == r.text })
+	k.sent = append([]sentRender{r}, old[:min(len(old), earlierConfigs-1)]...)
+	return r.text
 }
 
 // carriedNow is what a request of the kit's own would carry now beside
@@ -2306,7 +2424,7 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 	}
 
 	k.mu.Lock()
-	text, view := p.text, p.man
+	view := p.man
 	k.parts = p.sent
 	k.partOmitted = p.partOm
 	if k.mcpParts {
@@ -2318,9 +2436,10 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 			k.convDropped.put(conv, dropped)
 		}
 		if run != "" {
-			k.rendered.put(run, memoryRender{man: view, dropped: dropped})
+			k.rendered.put(run, memoryRender{man: view, dropped: dropped, own: map[string]ownWrite{}})
 		}
 	}
+	text := k.keepSent()
 	k.mu.Unlock()
 	if memory {
 		if err := k.record(ctx, view); err != nil {
@@ -2821,14 +2940,21 @@ var ErrNoChildRecorder = errors.New("agentkit: no recorder writes the conversati
 // to choose, agentsession.NewSpawnID, and one the session already
 // carries is refused with agentsession.ErrSpawnIDRepeated.
 //
-// The child's agent is prompted with the context returned and observed
+// Call it on the kit the child's agent is built from, whose parts its
+// requests are then recorded with ([Kit.PartsFor]). The
+// child's agent is prompted with the context returned and observed
 // with [Kit.AttachChild], so its run is written to its own session,
 // whose header names the parent and the spawn: the foreground session's
 // export embeds its steps, and agentsession.DelegatedWork counts it. The
 // context carries the recorder, the child's session ID for the memory
-// journal, and, when the kit has an engine, a grant scope of the child's
-// own, linked to the conversation's for [Kit.RevokeSkillGrants], as a
-// child [WithChildAgent] runs has. A later pass continues the child
+// journal, and a grant scope of the child's own, linked to the
+// conversation's for [Kit.RevokeSkillGrants], as a child [WithChildAgent]
+// runs has, with an engine or without: each child is a conversation of the
+// kit, with its own fold, held instructions and loaded tools. A kit without
+// an engine ends no grant: what another's engine was granted under the
+// child's scope ([Kit.GrantScope] of the context) is ended by whoever
+// started the child, with [agentpolicy.Engine.RevokeScope] on that engine.
+// A later pass continues the child
 // with [Kit.ContinueChild]. The kit that calls it may be another than
 // the one the conversation's agent runs under, a pass's kit built
 // [WithRecorder] the conversation's recorder.
@@ -2848,7 +2974,9 @@ func (k *Kit) StartChild(ctx context.Context, spawnID string) (context.Context, 
 	if err != nil {
 		return ctx, fmt.Errorf("agentkit: starting child %s: %w", spawnID, err)
 	}
-	return k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false), nil
+	cctx = k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false)
+	k.scopes.start(k.GrantScope(cctx))
+	return cctx, nil
 }
 
 // ContinueChild gives the context for a child [Kit.StartChild] started,
@@ -2867,7 +2995,9 @@ func (k *Kit) ContinueChild(ctx context.Context, spawnID string) (context.Contex
 	if err != nil {
 		return ctx, fmt.Errorf("agentkit: continuing child %s: %w", spawnID, err)
 	}
-	return k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false), nil
+	cctx = k.childRun(ctx, ContextWithRecorder(cctx, rec), rec, spawnID, false)
+	k.scopes.start(k.GrantScope(cctx))
+	return cctx, nil
 }
 
 // AttachChild subscribes the recorder of each run's context to a, the
@@ -3552,7 +3682,7 @@ func (k *Kit) offeredServers(ctx context.Context, servers []mcpServer) map[strin
 	}
 	out := map[string]bool{}
 	for _, o := range origins {
-		if k.engine == nil || kept[o.Name] {
+		if (k.engine == nil || kept[o.Name]) && k.definition.hasServer(o.Source) {
 			out[o.Source] = true
 		}
 	}
@@ -3659,25 +3789,44 @@ func (k *Kit) Parts() []Part {
 //	kit, err = agentkit.New(ctx, agentkit.WithRecorder(rec), ...)
 //
 // The recorder asks for every session it writes, a child run's among
-// them. A child whose config [Kit.ChildConfig] composed gets its own
-// parts, for the text its run starts with and for each request's
+// them. The kit whose agent runs is asked first, so one kit's PartsFor
+// serves the runs of every kit that records into its recorder, one built
+// while the session goes on among them: it is the kit whose
+// [Kit.StartChild], [Kit.ContinueChild] or [Control.RunContext] made the
+// run's context. A child whose config [Kit.ChildConfig] composed gets its
+// own parts, for the text its run starts with and for each request's
 // render; any other request whose instructions are not this kit's gets
 // nil, so the child keeps the string unless [PartsFrom] names its kit
-// too.
-// Concurrent runs off one kit share the last render, so a request from
-// the other run's render gets nil and is recorded as a string, which is
-// what the recorder does with parts that do not join. It is safe on a
-// nil kit, which composes nothing.
+// too. The kit knows the last 8 renders its requests were sent, so
+// concurrent runs off it are each recorded with their own. It is safe on
+// a nil kit, which composes nothing.
 func (k *Kit) PartsFor(ctx context.Context, req openresponses.Request) ([]agentsession.InstructionPart, []agentsession.OmittedPart) {
 	if k == nil {
 		return nil, nil
 	}
+	if run, ok := ctx.Value(runKitKey{}).(*Kit); ok && run != k {
+		if parts, omitted := run.partsOf(ctx, req); parts != nil {
+			return parts, omitted
+		}
+	}
+	return k.partsOf(ctx, req)
+}
+
+// runKitKey is the context key of the kit whose agent a run is, which
+// [Kit.childRun] and [Control.RunContext] put there.
+type runKitKey struct{}
+
+// partsOf is [Kit.PartsFor] over the kit's own compositions alone.
+func (k *Kit) partsOf(ctx context.Context, req openresponses.Request) ([]agentsession.InstructionPart, []agentsession.OmittedPart) {
 	k.mu.Lock()
 	parts := k.parts
 	var omissions [][]Omission
+	at := slices.IndexFunc(k.sent, func(s sentRender) bool { return s.text == req.Instructions })
 	switch {
 	case agentsession.JoinInstructions(parts) == req.Instructions:
 		omissions = [][]Omission{k.omitted, k.partOmitted, k.mcpOmitted, k.memOmitted}
+	case at >= 0:
+		parts, omissions = k.sent[at].parts, k.sent[at].omitted
 	case k.firstFor(req.Instructions) != nil:
 		// The configuration's own instructions, which the recorder
 		// settles at a run's start before any hook has run, are New's
@@ -3720,7 +3869,8 @@ func (k *Kit) PartsFor(ctx context.Context, req openresponses.Request) ([]agents
 	return out, omitted
 }
 
-// PartsFrom returns a parts function for a recorder several kits share:
+// PartsFrom returns a parts function for a recorder several kits share
+// and whose runs name none ([Kit.PartsFor]), as the agents of a handoff:
 // each kit is asked in turn, and the first whose [Kit.PartsFor] joins to
 // the request answers. It is how one session records a handoff between
 // two agents, or a parent and a child kit built under [WithRecorder],
@@ -4092,9 +4242,6 @@ func (k *Kit) RevokeSkillGrants(ctx context.Context) (int, error) {
 // that is granting in a child's scope is not half undone. It returns the
 // number of rules the engine removed.
 func (k *Kit) endChildren(ctx context.Context) int {
-	if k.engine == nil {
-		return 0
-	}
 	scope := k.GrantScope(ctx)
 	if k.grants != nil {
 		k.grants.gmu.Lock()
@@ -4106,6 +4253,9 @@ func (k *Kit) endChildren(ctx context.Context) int {
 	}
 	n := 0
 	for _, child := range children {
+		if k.engine == nil {
+			break
+		}
 		n += k.engine.RevokeScope(agentpolicy.ContextWithGrantScope(ctx, child))
 	}
 	return n
@@ -4421,7 +4571,8 @@ func (k *Kit) MemoryManifest() agentmemory.Manifest {
 }
 
 // Close releases what [New] opened, joining the errors: every MCP
-// client, those [Kit.AddMCP] connected and those New dialed, closed
+// client, those [Kit.AddMCP] connected and those New dialed but not one
+// [WithMCPRemote] gave, closed
 // together and each ending the calls in flight to its server with
 // [mcpclient.ErrClosed], as agenttool v0.0.15's close does, so Close
 // returns within a few seconds and not when the calls finish. The
@@ -4443,7 +4594,11 @@ func (k *Kit) Close() error {
 		k.cancelClose()
 	}
 	k.mcpMu.Lock()
-	added, remotes := k.added, k.remotes
+	added := k.added
+	remotes := slices.DeleteFunc(k.remotes, func(r *mcpclient.Remote) bool { return slices.Contains(k.borrowed, r) })
+	if k.memServed != nil && k.memServed.remote != nil {
+		remotes = append(remotes, k.memServed.remote)
+	}
 	k.added, k.remotes, k.remoteLabels = nil, nil, nil
 	// The deferred servers' are closed as New's are, ahead of them in the
 	// list and so after them in the errors.

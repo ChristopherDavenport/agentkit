@@ -102,6 +102,14 @@ func WithDeferredMCP(servers ...DeferredMCP) Option {
 	return func(s *settings) { s.deferredMCP = append(s.deferredMCP, servers...) }
 }
 
+// prefix is what the server's tools are named under.
+func (d DeferredMCP) prefix() string {
+	if d.Prefix != "" {
+		return d.Prefix
+	}
+	return serverTool + d.Name
+}
+
 // StartMCP starts the [DeferredMCP] labelled label ahead of the model,
 // and returns when it has joined the kit, or has not. It returns nil for
 // a server that runs already, and an error for a label that names none.
@@ -149,6 +157,14 @@ type mcpStart struct {
 // closed, before the start or during it.
 var errStartAfterClose = errors.New("agentkit: an MCP server was started after Close")
 
+// validServerName reports whether name may label a server: letters,
+// digits, '-' and '_'.
+func validServerName(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
+	})
+}
+
 // deferredServers checks the servers WithDeferredMCP gave and makes the
 // kit's state for them.
 func deferredServers(s *settings) ([]*deferredServer, error) {
@@ -157,19 +173,13 @@ func deferredServers(s *settings) ([]*deferredServer, error) {
 	}
 	out := make([]*deferredServer, 0, len(s.deferredMCP))
 	for _, d := range s.deferredMCP {
-		valid := d.Name != "" && !strings.ContainsFunc(d.Name, func(r rune) bool {
-			return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_')
-		})
-		if !valid {
+		if !validServerName(d.Name) {
 			return nil, fmt.Errorf("agentkit: WithDeferredMCP: %q is not a server name; it takes letters, digits, '-' and '_'", d.Name)
 		}
 		if d.Transport == nil {
 			return nil, fmt.Errorf("agentkit: WithDeferredMCP: the server %q has no Transport", d.Name)
 		}
-		prefix := d.Prefix
-		if prefix == "" {
-			prefix = "mcp__" + d.Name
-		}
+		prefix := d.prefix()
 		dv := &deferredServer{d: d, label: "mcp:" + d.Name, prefix: prefix}
 		for _, other := range out {
 			switch {

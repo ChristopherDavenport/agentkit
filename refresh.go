@@ -99,6 +99,9 @@ type pinnedRender struct {
 	// memory says the block was rendered, dropped that the budget
 	// dropped it.
 	memory, dropped bool
+	// left is how many entries the model was last told a memory server's
+	// snapshot leaves out.
+	left int
 	// The omissions of the render, for Kit.PartsFor: the kit's own
 	// layers', and a composition's.
 	memOm, partOm, mcpOm []Omission
@@ -292,6 +295,7 @@ func (k *Kit) restorePin(ctx context.Context, s *settings) *pinnedRender {
 		carried: parts,
 		text:    agentsession.JoinInstructions(parts),
 		last:    path[last].Base().Timestamp,
+		left:    leftOutIn(parts),
 	}
 	if p.text != sent.Settings.Instructions {
 		return nil
@@ -343,7 +347,7 @@ func (k *Kit) sendHeldChild(ctx context.Context, req *openresponses.Request, c *
 	c.last, c.lastOmitted, c.dropped = p.sent, p.childOm, memory && dropped
 	if memory {
 		if id := agentturn.RunIDFromContext(ctx); id != "" {
-			k.rendered.put(id, memoryRender{man: view, dropped: dropped})
+			k.rendered.put(id, memoryRender{man: view, dropped: dropped, own: map[string]ownWrite{}})
 		}
 	}
 	k.mu.Unlock()
@@ -386,6 +390,7 @@ func (k *Kit) pin(ctx context.Context, comp *childComposition, req *openresponse
 		man:      r.man,
 		memory:   r.memory,
 		dropped:  r.dropped,
+		left:     leftOutIn(r.sent),
 		memOm:    r.memOm,
 		partOm:   r.partOm,
 		mcpOm:    r.mcpOm,
@@ -495,6 +500,9 @@ func (k *Kit) seedFork(ctx context.Context, rec *session.Recorder, callID string
 // conversation's memory writes are based on what the message said, so a
 // save of an entry it told is not a lost update. It returns nothing
 // under [RefreshEachCall], or for a kit without memory.
+//
+// Over [WithMemoryServer], in every mode, it also tells a conversation once
+// when the server does not answer and its memory is the last known.
 func (k *Kit) MemoryNote(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
 	if k == nil || k.note == nil {
 		return nil, nil
@@ -551,18 +559,24 @@ func (k *Kit) memoryNote(s *settings, guards guard.Chain) func(context.Context, 
 			return nil, nil
 		}
 		p.man = man
-		k.mu.Unlock()
 		if dropped {
+			k.mu.Unlock()
 			return nil, nil
 		}
-		return k.composeNote(ctx, guards, view, man, group, om, own)
+		left := leftOutIn(group)
+		counted := left == p.left
+		p.left = left
+		k.mu.Unlock()
+		return k.composeNote(ctx, guards, view, man, group, om, own, left, counted)
 	}
 }
 
 // composeNote is the note of what changed between view, the memory the
 // model was shown, and man, the fresh render whose parts are group and
-// whose omissions are om, less the writes own the conversation made.
-func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man agentmemory.Manifest, group []Part, om []Omission, own map[string]ownWrite) (openresponses.Items, error) {
+// whose omissions are om, less the writes own the conversation made. left is
+// how many entries the render leaves out as no store's, and counted
+// says the model knows that number.
+func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man agentmemory.Manifest, group []Part, om []Omission, own map[string]ownWrite, left int, counted bool) (openresponses.Items, error) {
 	shown := func(m agentmemory.Manifest) (map[string]agentmemory.ManifestEntry, map[string]agentmemory.ManifestEntry) {
 		in, out := map[string]agentmemory.ManifestEntry{}, map[string]agentmemory.ManifestEntry{}
 		for _, e := range m.Entries {
@@ -637,7 +651,8 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 		lines = append(lines, fmt.Sprintf("%s: %s in scope %s.\n\n%s", verb, e.Name, e.Scope, p.Text))
 		addLayer(p.ID, p.Trust)
 	}
-	// Forgotten, in the order the model was shown them.
+	// Forgotten, in the order the model was shown them, but for those a memory
+	// server gives in a form that leaves them out.
 	for _, list := range [][]agentmemory.ManifestEntry{view.Entries, view.Omitted} {
 		for _, e := range list {
 			id := agentmemory.PartID(e.Scope, e.Name)
@@ -648,6 +663,10 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 				continue
 			}
 			if mine(id, "", true) {
+				continue
+			}
+			if k.leavesOut(id) {
+				counted = false
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("Forgotten: %s in scope %s.", e.Name, e.Scope))
@@ -682,6 +701,10 @@ func (k *Kit) composeNote(ctx context.Context, guards guard.Chain, view, man age
 		}
 		lines = append(lines, fmt.Sprintf("%s (%d bytes): %s in scope %s; read it with %s.", what, size, e.Name, e.Scope, k.memReader))
 		addLayer(id, nil)
+	}
+	if !counted {
+		lines = append(lines, leftOutText(left))
+		addLayer(PartMemoryUsage, nil)
 	}
 	if len(lines) == 0 {
 		return nil, nil

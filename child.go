@@ -230,9 +230,10 @@ func (k *Kit) ChildConfig(cfg agentturn.Config, ids ...string) (agentturn.Config
 		hook = agentturn.ChainBeforeModelCall(hook, cfg.BeforeModelCall)
 	}
 	cfg.BeforeModelCall = hook
-	if k.refresh.held() {
+	if k.refresh.held() || k.memServed != nil {
 		// The child's instructions are held as the parent's are, so
-		// what changed in memory meanwhile is told to it the same way.
+		// what changed in memory meanwhile is told to it the same way,
+		// and that its server does not answer.
 		// The run is marked as the composition's first, so its held
 		// instructions are kept apart from its parent's, Kit.pinKey.
 		mark := func(ctx context.Context, _ agentturn.TurnStartInfo) (openresponses.Items, error) {
@@ -304,7 +305,7 @@ func (k *Kit) childInstructions(c *childComposition) func(context.Context, *open
 		c.dropped = r.memory && r.dropped
 		if r.memory {
 			if id := agentturn.RunIDFromContext(ctx); id != "" {
-				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped})
+				k.rendered.put(id, memoryRender{man: r.man, dropped: r.dropped, own: map[string]ownWrite{}})
 			}
 		}
 		k.mu.Unlock()

@@ -29,7 +29,11 @@ const consentKept = 4096
 // that hold the user's own rules. Any other allow, a project's rule, an
 // extension's, the default or a permission mode that allows every call,
 // gives none, and a later verdict without consent never takes back one
-// already recorded. consent answers agenttool.ConsentPerson for a call
+// already recorded. A verdict that defers a call it allows, held because a
+// call beside it is asked about (Verdict.Held), is taken as an Allow: the
+// release is only reported once the call has run. A held call that is then
+// refused never runs, so nobody asks, and a Block forgets what was recorded.
+// consent answers agenttool.ConsentPerson for a call
 // a person approved through Agent.Resume (ConsentCall.Approved), and
 // otherwise what observe recorded for the call, which it then forgets:
 // the agent asks once per call, after every verdict that allowed it.
@@ -63,7 +67,16 @@ type consents struct {
 }
 
 func (c *consents) observe(_ context.Context, v agentpolicy.Verdict) {
-	if v.CallID == "" || v.Action != agentturn.Allow {
+	switch {
+	case v.CallID == "":
+		return
+	case v.Action == agentturn.Block:
+		// A held call the ask beside it refused.
+		c.mu.Lock()
+		delete(c.calls, v.CallID)
+		c.mu.Unlock()
+		return
+	case v.Action != agentturn.Allow && !v.Held:
 		return
 	}
 	var consent string

@@ -34,21 +34,22 @@ and no fold is recorded.
 | `Model`, `ModelName` | `WithModel` | assign them; the kit builds no adapter, so a model that is an `openresponses.ClientAdapter` over a provider's own API is the product's `client.AsAdapter(openresponses.WithIssuer(name))`, which leaves out an item another issuer stamped that the loop keeps (`Config.Model`'s doc; openresponses v0.0.24) |
 | `Request`, `RequestExtra`, `Reasoning`, `Text`, `MaxTurns`, `Filter` | `WithRequest`, `WithRequestExtra`, `WithReasoning`, `WithText`, `WithMaxTurns`, `WithFilter` | assign them; the kit copies them through and owns no member of any |
 | `Retry`, `ToolExecution`, `MaxParallelTools` | `WithRetry`, `WithToolExecution`, `WithMaxParallelTools` | assign them; the kit contests none of them and reads none of them |
-| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
+| `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryServer`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
-| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
-| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` — see below |
-| `BeforeModelCall` | `WithMemory`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
-| `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
+| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryServer`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
+| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithMemoryServer`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` or over a [memory server](#a-store-an-mcp-server-holds-withmemoryserver) — see below |
+| `BeforeModelCall` | `WithMemory`, `WithMemoryServer`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
+| `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithMemoryServer`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
-| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; a conversation given a budget of its own (`Kit.SetCompactionBudgetFor`) folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)` — see below |
+| `Transform` | `WithCompaction`, `WithCompactionModel`, `WithCompactor`, `WithTransform`, `WithFoldObserver` | `agentturn.ChainTransform(yours, compact.NewLocal(model, compact.WithModelOfRequest(), compact.WithOnFold(fold), compact.WithEventFrame(frame), compact.WithBudget(n), theirs...).Transform)` (`compact.WithEventFrame(frame)` only under `WithEventFrame`, where `frame` is its function, so a fold the loop does not call frames events as the requests do; `compact.WithModel(name)` in its place under `WithCompactionModel`), or `compact.New(compactor, ...)` with the same options for `WithCompactor`, where `fold` is `rec.Fold` and then the observer; `Control.Compact(ctx, instructions)` is `t.FoldNext(instructions)` on the conversation's transform, kept beside the config, so the next request folds whatever its budget; each conversation folds through a transform of its own built with the same options, picked per call by `scopeOf(ctx)`, at its own budget (`Kit.SetCompactionBudgetFor`) or the kit-wide one — see below |
 | `Tasks`, `KeepTasksOnAbort`, `FrameLateResult` | `WithTasks`, `WithKeepTasksOnAbort`, `WithLateResultFrame` | assign them; the kit copies them through (experimental, agenttool RFC 0002) |
 | `RedeliverLate` | `WithTasks` with a session | `rec.Redeliver`, so a late result queued without a run is recorded first; without a session the kit leaves it nil, and the agent queues it with `Agent.Redeliver` |
-| `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
+| `Events`, `Consent`, `FrameEvent` | `WithEvents`, `WithEventFrame` | `observe, consent := agentkit.VerdictConsent(own...)`; `Events` is `true`, `Consent` is `consent`, and `observe` goes ahead of yours in the engine's observers, `agentpolicy.WithObserver(observe)` then `agentpolicy.WithObserver(yours)`, so a call a person approved has consent `person` and one a rule from a source in `own` allowed has `rule:<source>`, whether the verdict allowed it or held it beside a call that is asked about; `FrameEvent` is copied through (experimental, agenttool RFC 0002) |
 | `PresentRequest` | `WithPresentRequest` (and `WithSession`, `WithResumedSession`, `WithRecorder`, `ContextWithRecorder` for the recorder) | `agentturn.ChainPresentRequest(func(ctx, req) { if rec := recorderFor(ctx); rec != nil { rec.PresentRequest(ctx, req) } }, yours...)`, where `recorderFor` is `agentkit.RecorderFromContext(ctx)`, else `kit.Recorder()`: the hook of the recorder of the conversation the request is for goes first, so it puts that conversation's recorded presentations back on the request, and then the product's, which sees the request with them; set always, whether or not tasks or events are on and whether or not the kit has a recorder of its own, since a kit serving conversations through `ContextWithRecorder` has none; with no recorder on the context or the kit it does nothing |
 | `OnWatchError` | — | the kit never sets it: watched sources are the product's, started with `agent.Watch`, so the product assigns it (experimental, agenttool RFC 0002) |
+| `AskTaskQuestions`, `TaskQuestionPoll` | — | the kit never sets them: the product assigns them (experimental, agenttool RFC 0002) |
 | `EventDataBytes` | — | the kit never sets it: the loop's default (`agentturn.EventDataBytesDefault`) bounds an event's data, and a product that wants another bound assigns it (experimental, agenttool RFC 0002) |
 | `ToolRecorder` | `WithSession`, `WithResumedSession`, `WithRecorder` | `rec.RecordFunc()`; without a session the kit leaves it nil, and the loop honours a recorder the product installs with `agenttool.ContextWithRecorder` on the prompt's context |
 | `ToolElicitor` | `WithToolElicitor`, `WithQuestionEvents` | under `WithToolElicitor`, a function that calls `rec.Elicitor(by, fn)` for the run's recorder, `recorderFor(ctx)` below, and `fn` without one; under `WithQuestionEvents`, a function that asks the elicitor the run's context names, `ask, ok := agentkit.QuestionsFromContext(ctx)` then `ask(ctx, q)`, else the Control on it, `c, ok := agentkit.ControlFromContext(ctx)` then `c.Elicitor()(ctx, q)` (both `kit.QuestionsFor(agent)`: a function over `agent.QuestionElicitor()` by `agentsession.ByHuman`, whose answer sets `Answer.By` to `agenttool.ByHuman` when the reply names no decider, so questions are events the front answers with `agent.Reply`), and with neither answers `agenttool.ActionCancel` through `rec.Elicitor(agentsession.ByPolicy, …)`; it also dials the MCP servers as `WithToolElicitor` does, with `mcpclient.WithElicitation()`. Without either the kit leaves it nil: an elicitor on the prompt's context applies, and with none a tool's question goes unasked. The loop asks the same elicitor about a nested call a tool makes with `agenttool.Invoke` that the policy defers (agentturn v0.0.35, RFC 0001 Nested calls), and never one the invoking tool put on its own context, so a nested call's approval reaches the product only through this field or an elicitor on the prompt's context. `Kit.Control(agent)` gives an agent whose config has none the kit's |
@@ -692,6 +693,10 @@ leaving it out of `remotes`) or `New` fails.
 `Kit.MCPServers()` and `Kit.MCP(label)` hand back those remotes by
 label, which by hand are the ones the product dialed and holds, for a
 server's resources, prompts and instructions: the kit's to close.
+
+`WithMCPRemote(name, remote)` is the same list with a remote the product
+connected and closes itself, so several agents' configs may each append
+`remote.Tools()`, filtered as each likes.
 
 `Kit.AddMCP` and `Kit.AddMCPTransport` connect a server after `New`,
 the same way, and `Kit.RemoveMCP` closes one. By hand they are a list
@@ -1401,36 +1406,43 @@ if sess != nil { // the session WithSession or WithResumedSession opened
 	}
 	opts = append(opts, failed...)
 }
-t := compact.NewLocal(summariser, opts...) // WithCompaction: model; WithCompactionModel: its model
-t = compact.New(compactor, opts...)        // WithCompactor
-// Kit.SetCompactionBudget(n) is t.SetBudget(n), ErrNoCompaction without t.
-// Kit.SetCompactionBudgetFor(scope, n): the conversation's own transform,
-// the last 1024 conversations given one.
-own := map[string]*compact.Transform{} // bounded, under a lock
-// Kit.ClearCompactionBudgetFor(scope) is delete(own, scope).
-setFor := func(scope string, n int) {
-	if o, ok := own[scope]; ok {
-		o.SetBudget(n)
-		return
-	}
-	o := compact.NewLocal(summariser, opts...) // or compact.New(compactor, opts...)
-	o.SetBudget(n)
-	own[scope] = o
+build := func() *compact.Transform {
+	return compact.NewLocal(summariser, opts...) // WithCompaction: model; WithCompactionModel: its model
+	// or compact.New(compactor, opts...) for WithCompactor
 }
+// A transform remembers the fold of one transcript, so each conversation
+// has its own: the last 1024 to make a model call, bounded, under a lock.
+folders := map[string]*compact.Transform{}
+budgets := map[string]int{} // Kit.SetCompactionBudgetFor(scope, n), bounded too
+var all *int                // Kit.SetCompactionBudget(n)
+// Kit.ClearCompactionBudgetFor(scope) deletes scope from both.
 // parentOf is the product's own child→parent map, filled where it runs
 // a child under a scope of its own (the kit keeps the same links
 // unexported).
 parents := map[string]string{} // under the same lock
+started := map[string]bool{}   // the scopes StartChild and ContinueChild made
 parentOf := func(scope string) (string, bool) { p, ok := parents[scope]; return p, ok }
 transformOf := func(ctx context.Context) *compact.Transform {
-	// The scope, then each scope a child's is linked under (childRun's
-	// link), so a child folds through its conversation's own transform.
+	// The nearest transform and the nearest budget, from the scope up the
+	// scopes a child's is linked under. A child the host starts has one of
+	// its own, built here when folders has let it go; one that is a call of
+	// its conversation, a fork among them, folds through its conversation's.
+	at, budget := "", all
 	for scope, ok := scopeOf(ctx), true; ok; scope, ok = parentOf(scope) {
-		if o, ok := own[scope]; ok {
-			return o
+		if _, has := folders[at]; !has && !started[at] {
+			at = scope
+		}
+		if n, own := budgets[scope]; own && budget == all {
+			budget = &n
 		}
 	}
-	return t
+	if folders[at] == nil {
+		folders[at] = build()
+	}
+	if budget != nil {
+		folders[at].SetBudget(*budget)
+	}
+	return folders[at]
 }
 cfg.Transform = agentturn.ChainTransform(yours, func(ctx context.Context, tr agentturn.Transcript) (agentturn.Transcript, error) {
 	return transformOf(ctx).Transform(ctx, tr)
@@ -1444,23 +1456,16 @@ for, `agentturn.RequestFromContext`, so a host that switches the
 agent's model with `Agent.SetConfig` has the next summary asked of the
 new one; a `compact.WithModel` of the product's wins over it in either
 order, and a compactor's request names a model as a summary's does.
-`Kit.SetCompactionBudget(n)` is `t.SetBudget(n)`: from the next call,
-a fold in flight keeping the budget it began with, the transform
-keeping its fold memory, 0 no budget. It is the budget of every
-conversation with none of its own. `Kit.SetCompactionBudgetFor(scope,
-n)` gives the conversation of grant scope `scope` (`Kit.GrantScope`)
-a budget of its own, through a transform of its own: agentturn's
-transform takes one budget, and a transform per conversation is what
-`compact.Transform`'s doc asks for anyway. The first one costs the
-conversation the fold the shared transform remembered for it, so its
-next fold summarises its older part whole; later ones are that
-transform's `SetBudget`. Past the last 1024 conversations given one,
-a conversation is back on `t`, and `Kit.ClearCompactionBudgetFor(scope)`
-(`delete(own, scope)`) puts it back on `t` at once, its own transform
-and what it remembered dropped. `Control.Compact` asks the
-conversation's transform to fold, so a conversation's own budget is set
-before its first run: a `Compact` asked of it before then stays with
-`t`, and another conversation's next request takes the fold. The kit writes no entry for the
+Each conversation, by its grant scope (`Kit.GrantScope`), folds through
+a transform of its own, as `compact.Transform`'s doc asks: one shared by
+two would forget the fold of each at the other's.
+`Kit.SetCompactionBudget(n)` is the budget of every conversation with
+none of its own, from its next call, a fold in flight keeping the budget
+it began with and each transform its fold memory, 0 no budget.
+`Kit.SetCompactionBudgetFor(scope, n)` gives the conversation of grant
+scope `scope` one of its own, which the children it runs fold under too.
+`Kit.ClearCompactionBudgetFor(scope)` lets go of the budget and of what
+the transform remembered, for a conversation that ends. The kit writes no entry for the
 change; the host records its own setting, and each fold's `fold` member
 carries `budget` and `model` (`compact.Fold.Budget`, `Fold.Model`),
 which `rec.Fold` writes from the fold `fold` passes it unchanged. `compact.WithOnFold` adds a
@@ -1477,8 +1482,7 @@ When to use which: pin the conversations that stay on one model, such
 as A2A callers served on the model they started with, with
 `SetCompactionBudgetFor` at their first run, and clear it when the
 conversation ends; keep the conversation whose model the host switches,
-the person's, on `SetCompactionBudget`, whose transform keeps that
-conversation's fold across the switch:
+the person's, on `SetCompactionBudget`:
 
 ```go
 // Each caller's run, under its recorder (ContextWithRecorder).
@@ -1816,6 +1820,118 @@ recorded in no session of its own holds apart from its parent (the
 childCfg.BeforeTurn = agentturn.ChainBeforeTurn(markRun, childCfg.BeforeTurn, kit.MemoryNote)
 ```
 
+## A store an MCP server holds: `WithMemoryServer`
+
+`WithMemoryServer(transport, scopes, opts...)` sets no field that
+`WithMemory` does not. Four things take the store's place, and a product
+writes each with exported names; `TestAServedMemoryByHand` does.
+
+The dial asks for the write records and sends each call's `CallMeta`:
+
+```go
+remote, err := mcpclient.Connect(ctx, transport, append(opts,
+	mcpclient.WithRecords(agentmemory.WriteNS), // no other namespace of the server's
+	mcpclient.WithClientSetup(func(c *mcp.Client) error {
+		c.AddSendingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/call" {
+					meta := maps.Clone(req.GetParams().GetMeta()) // or a new one for nil
+					meta[agentmemory.CallMetaKey] = agentmemory.CallMetaFrom(ctx)
+					req.GetParams().SetMeta(meta)
+				}
+				return next(ctx, method, req)
+			}
+		})
+		return nil
+	}))...)
+```
+
+What is rendered is a store of each turn's snapshot, `last` in place of
+`store` in the blocks above, so the block is the same bytes:
+
+```go
+res, err := remote.Session().ReadResource(ctx, &mcp.ReadResourceParams{URI: agentmemory.SnapshotURI}) // under a time limit
+var snap agentmemory.Snapshot // decoded from the one content
+next := agentmemory.NewMemStore(agentmemory.WithMaxEntryBytes(snap.MaxEntryBytes))
+left := 0
+for _, e := range entriesOfTheScopesTaken(snap) {
+	if _, err := next.Put(ctx, e); err != nil {
+		left++ // the host is told err, the model only how many
+	}
+}
+last = next
+```
+
+The put is the check: an entry with a name, a size or metadata no store takes
+is left out, and with any left out the usage paragraph ends with their count,
+which a held conversation's `kit.MemoryNote` corrects when it changes. A save or
+a forget of an entry left out is refused before the server is asked, since the
+model was not shown what it would destroy.
+The scopes are the host's. A snapshot that lacks one, or serves it with less
+access than the host takes, that gives an entry another `Scope` than the one
+it stands in or a name twice, or that states no `MaxEntryBytes`, is an error,
+and no part of it is used. When a read fails after the first, `last` stays, the host is
+told, as it is when a read works again, and `kit.MemoryNote`, in every refresh mode, returns one user message
+saying so, `agentturn.WithProvenance` over it, once for each conversation and
+each time it begins. A remote whose `State` is not `mcpclient.StateLive` is
+asked to `Refresh` before the read, which starts the server again under
+`mcpclient.WithReconnect`.
+
+The tools are `agentmemory.Tools(last, writable, memToolOpts...)` for their
+names, descriptions and schemas, over the scopes the agent has, with
+`agentmemory.WithRead()` and `agentmemory.WithInsert` of each archive. Each is
+an `agenttool.NewFunc` of those whose function runs the remote's tool of the
+name, with that tool's `AnnotationsOf` and `ReplayOf`, and its `FlowOf` when it
+states one: a flow that is stated empty says the tool reads and sends nothing. The scopes a
+call leaves out are written into its arguments, `scope` for the only one and
+`scopes` for all a search reaches, since the server's default is its own, and
+a call naming one that is not in the schema is refused. The write record is
+decoded into the result's `Details` as the `agentmemory.WriteRecord` it is in
+process.
+
+A write takes no turn: it runs under its call's render, found as in process,
+with
+
+```go
+ctx = agentmemory.WithCallMeta(ctx, agentmemory.CallMeta{
+	Session: agentmemory.SessionFrom(ctx),
+	Base:    shown, // for a save or a forget: the entry's hash in the manifest, or as this run's last write since left it; "" when not shown
+})
+```
+
+## One agent of several: `WithDefinition`
+
+`WithDefinition` sets no field: it takes from the other options what the
+definition does not name, before they are acted on. By hand it is passing
+fewer options:
+
+- `Name`, `Description` and `Instructions` are the definition's, and
+  `MaxTurns` the lower of its bound and the host's.
+- `WithPart`: the parts named, and no others. `WithAgentsMD`: one part for
+  the project's files, `agentsmd.Chain` with what of `Extra`
+  `WithProjectAgentsMD` names, and one for the person's, the rest of `Extra`
+  alone, each `agentsmd.Render` of its own.
+- `WithSkills`: the discovered catalogue with the skills named, by
+  `ListedName`, and no word of the others.
+- `WithMemory`: the scopes named. An archive only read is a scope of
+  `agentmemory.WithReadScopes` that is not rendered. `agentmemory.Tools` needs one to write, so
+  over scopes to read alone the kit builds the set over them and leaves out
+  `agentmemory.WriteTools`, with a usage paragraph of its own, since
+  `agentmemory.Usage` tells the model to write. The options of
+  `WithMemoryRender` and `WithMemoryTools` that `agentmemory.Tools` refuses
+  over those scopes are left out, and so are those with which a tool's
+  schema, `Parameters()`, lists a scope not named: agentmemory holds every
+  call to that list.
+- `WithMemoryServer`: the same, since its tools are built over those scopes
+  too. A definition with no memory does not connect to it.
+- `WithDeferredMCP`: the servers named, and those a tool named is of.
+- `ToolProvider`: a filter ahead of `WithToolFilter`'s that keeps the tools
+  named and those of a server named; a tool named as a server's,
+  `mcp__<server>__<tool>`, is kept from that server alone.
+
+Without a definition, `WithMemory` over read scopes alone
+(`WithMemoryReadScopes`) is built the same way.
+
 ## What the kit does that no line here covers
 
 Eleven things, all outside `agentturn.Config`:
@@ -1868,7 +1984,10 @@ Eleven things, all outside `agentturn.Config`:
   carry `instructions_parts` and `instructions_omitted`. `PartsFor` is
   exported and has that option's signature, so a recorder opened
   elsewhere takes it the same way, and
-  `agentkit.PartsFrom(&triage, &billing)` asks several kits in turn for
+  a recorder several kits share needs no list of them when each run's
+  context names its kit, a value of your own that `StartChild`,
+  `ContinueChild` and `Control.RunContext` set and `PartsFor` reads;
+  without one, `agentkit.PartsFrom(&triage, &billing)` asks several kits in turn for
   a recorder they share, reading each variable on every request, since
   the recorder is opened before the kits exist. By hand it is:
 

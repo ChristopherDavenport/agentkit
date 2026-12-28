@@ -77,7 +77,9 @@ type settings struct {
 
 	agentsMDPath string
 	agentsMD     agentsmd.Options
-	agentsMDSet  bool
+	// agentsMDProject are the Extra files that are the project's.
+	agentsMDProject []string
+	agentsMDSet     bool
 
 	skillSources []agentskill.Source
 	// skillToolWith and skillToolWithout record the two options
@@ -98,8 +100,12 @@ type settings struct {
 	memScopes  []agentmemory.Scope
 	memRead    []agentmemory.Scope
 	memArchive []agentmemory.Scope
-	memRender  []agentmemory.RenderOption
-	memTools   []agentmemory.ToolOption
+	// memArchiveRead are the archive scopes a definition only reads.
+	memArchiveRead []agentmemory.Scope
+	memRender      []agentmemory.RenderOption
+	memTools       []agentmemory.ToolOption
+	// memFault is WithMemoryFault's function.
+	memFault func(error)
 
 	// search is WithSessionSearch, with its options.
 	search     bool
@@ -109,6 +115,12 @@ type settings struct {
 	deferTools []deferred
 	mcp        []mcpDial
 	mcpStderr  io.Writer
+	// definition is WithDefinition's, nil without it, and missedTools the
+	// tools it names that no source has offered so far.
+	definition  *Definition
+	missedTools func() []string
+	// servers are the names of the host's MCP servers, for the definition.
+	servers []string
 	// mcpConnectFailure is WithMCPConnectFailure's function.
 	mcpConnectFailure func(MCPConnectError) error
 	// deferredMCP is WithDeferredMCP's servers.
@@ -185,11 +197,16 @@ func (d deferred) label(i int) string {
 	return s
 }
 
-// mcpDial is one MCP server to connect to.
+// mcpDial is one MCP server to connect to, or, with a name, one that is
+// connected already, [WithMCPRemote]'s.
 type mcpDial struct {
 	command   string
 	transport sdk.Transport
 	opts      []mcpclient.Option
+
+	borrowed bool
+	name     string
+	remote   *mcpclient.Remote
 }
 
 // WithName sets [agentturn.Config.Name] and Description: how the agent
@@ -403,6 +420,15 @@ func WithAgentsMD(path string, opts agentsmd.Options) Option {
 	return func(s *settings) {
 		s.agentsMDPath, s.agentsMD, s.agentsMDSet = path, opts, true
 	}
+}
+
+// WithProjectAgentsMD says which of the files [WithAgentsMD]'s
+// agentsmd.Options.Extra names are the project's, each as Extra spells it:
+// those above the directory a session works in, say, which the walk does
+// not reach. It matters to a [Definition], which has the project's files and
+// the person's as two parts: a file of Extra not named here is the person's.
+func WithProjectAgentsMD(paths ...string) Option {
+	return func(s *settings) { s.agentsMDProject = append(s.agentsMDProject, paths...) }
 }
 
 // WithSkills discovers skills in the given directories, in order, and
@@ -792,8 +818,8 @@ func WithMemory(store agentmemory.Store, scopes ...agentmemory.Scope) Option {
 // with [agentmemory.WithReadScopes] naming these, so memory_search
 // reaches what the block omitted from them and the writers refuse them.
 //
-// At least one scope must stay writable, since agentmemory's tools
-// cannot be built over none; [New] fails otherwise. It has no effect
+// With no scope left to write the model has memory_search, and memory_read
+// as [WithMemory] offers it, and no tool that writes. It has no effect
 // without [WithMemory]. Several calls accumulate.
 func WithMemoryReadScopes(scopes ...agentmemory.Scope) Option {
 	return func(s *settings) { s.memRead = append(s.memRead, scopes...) }
@@ -850,10 +876,11 @@ func (s *settings) writableScopes() []agentmemory.Scope {
 	return append(out, s.archiveScopes()...)
 }
 
-// readScopes is the read-only scopes, each once.
+// readScopes is the read-only scopes, each once, an archive a definition
+// only reads among them: the tools read it and the block does not show it.
 func (s *settings) readScopes() []agentmemory.Scope {
 	var out []agentmemory.Scope
-	for _, r := range s.memRead {
+	for _, r := range slices.Concat(s.memRead, s.memArchiveRead) {
 		if !slices.Contains(out, r) {
 			out = append(out, r)
 		}
@@ -868,7 +895,7 @@ func (s *settings) readScopes() []agentmemory.Scope {
 // and then the product's [WithMemoryTools].
 func (s *settings) memToolOptions() []agentmemory.ToolOption {
 	var opts []agentmemory.ToolOption
-	if read := s.readScopes(); len(read) > 0 {
+	if read := s.readScopes(); len(read) > 0 && len(s.writableScopes()) > 0 {
 		opts = append(opts, agentmemory.WithReadScopes(read...))
 	}
 	opts = append(opts, agentmemory.WithIndexScopesOf(s.memRender...))
@@ -1017,6 +1044,28 @@ func WithMCP(command string, opts ...mcpclient.Option) Option {
 func WithMCPTransport(t sdk.Transport, opts ...mcpclient.Option) Option {
 	return func(s *settings) {
 		s.mcp = append(s.mcp, mcpDial{transport: t, opts: opts})
+	}
+}
+
+// WithMCPRemote offers the tools of an MCP server the product has
+// connected already, labelled "mcp:<name>"; a name takes letters,
+// digits, '-' and '_', as a [DeferredMCP]'s does. In the kit it is a
+// server like those of [WithMCP] beside it, at its place among them in the
+// order given: its tools, its instructions, its resources under
+// [WithMCPResourceTools], [WithToolFilter], [WithToolSearch] and
+// [Kit.MCPServers] go by the label. The connection stays whoever's made
+// it. The kit sets nothing on it, elicitation among them, and [Kit.Close]
+// leaves it open; once it is closed, the kit offers its tools no longer.
+//
+// Under a [Definition], name the server as its tools are prefixed: docs, for
+// one connected with mcpclient.WithPrefix("mcp__docs"), or New refuses it.
+//
+// It is how the agents of one session share a server: each has a kit of
+// its own holding the same remote, and its own [WithToolFilter] over it. A
+// server another kit dialed is that kit's [Kit.MCP] and closes with it.
+func WithMCPRemote(name string, remote *mcpclient.Remote) Option {
+	return func(s *settings) {
+		s.mcp = append(s.mcp, mcpDial{borrowed: true, name: name, remote: remote})
 	}
 }
 
@@ -1259,8 +1308,8 @@ func WithDeferredTools(fn func(*Kit) []agenttool.Tool) Option {
 // session names the child's. With [WithMemory] as well, the same
 // context carries the child's session ID under
 // [agentmemory.WithSession], which is the key the memory journal
-// reads: a memory the child saves names the child's session. When the
-// kit has an engine the run context also carries a grant scope of the
+// reads: a memory the child saves names the child's session. The run
+// context also carries a grant scope of the
 // child's own, under its conversation's, [agentpolicy.ContextWithGrantScope]:
 // the child's session ID, or the call's ID and a number without a
 // recording, which the kit records as the conversation's child, so
@@ -1900,7 +1949,7 @@ func (k *Kit) endChildCall(c *childCall) {
 	c.mu.Lock()
 	parent, scope, ok := c.over()
 	c.mu.Unlock()
-	if !ok || k.engine == nil {
+	if !ok {
 		return
 	}
 	if k.scopes.unlink(parent, scope, k.holdsNoSet) && k.grants != nil {
@@ -1913,6 +1962,9 @@ func (k *Kit) endChildCall(c *childCall) {
 // unscoped ones are read on both sides, so a set activated between the
 // reads reads as held.
 func (k *Kit) holdsNoSet(scope string) bool {
+	if k.engine == nil {
+		return true
+	}
 	none := agentpolicy.ContextWithGrantScope(context.Background(), "")
 	before := len(k.engine.GrantsFor(none))
 	under := len(k.engine.GrantsFor(agentpolicy.ContextWithGrantScope(context.Background(), scope)))
@@ -1934,7 +1986,7 @@ func (k *Kit) childRecord(ctx context.Context, call agenttool.Call, cfg agenttur
 // puts the child's session ID on the context under the session
 // package's key, and, with memory configured, the same ID under
 // agentmemory's, since the memory journal reads its own key and neither
-// package imports the other. When the kit has an engine the child run
+// package imports the other. The child run
 // also has a grant scope of its own, under its conversation's,
 // [agentpolicy.ContextWithGrantScope]: the child's session ID, or the
 // call's with a number of the kit's without a recording, so a set
@@ -1954,7 +2006,7 @@ func (k *Kit) childContext(share bool) func(ctx context.Context, callID string) 
 			ctx = rec.ChildContext(ctx, callID)
 		}
 		out := k.childRun(parentCtx, ctx, rec, callID, share)
-		if c, ok := parentCtx.Value(childCallKey{}).(*childCall); ok && !share && k.engine != nil {
+		if c, ok := parentCtx.Value(childCallKey{}).(*childCall); ok && !share {
 			c.claim(k.GrantScope(parentCtx), agentpolicy.GrantScopeFromContext(out))
 		}
 		return out
@@ -1963,11 +2015,12 @@ func (k *Kit) childContext(share bool) func(ctx context.Context, callID string) 
 
 // childRun is what the kit adds to a child's run context ctx, made from
 // parentCtx by rec, or by no recorder: the child's session ID under
-// agentmemory's key, and with an engine a grant scope of its own, as
+// agentmemory's key, and a grant scope of its own, as
 // [Kit.childContext] says, or the conversation's under share,
 // [ShareGrantScope], linked to nothing. name stands for the child in the
 // scope when no session names it.
 func (k *Kit) childRun(parentCtx, ctx context.Context, rec *session.Recorder, name string, share bool) context.Context {
+	ctx = context.WithValue(ctx, runKitKey{}, k)
 	callID := name
 	child := ""
 	if id := session.SessionIDFromContext(ctx); rec != nil && id != "" {
@@ -1975,9 +2028,6 @@ func (k *Kit) childRun(parentCtx, ctx context.Context, rec *session.Recorder, na
 		if k.memory {
 			ctx = agentmemory.WithSession(ctx, id)
 		}
-	}
-	if k.engine == nil {
-		return ctx
 	}
 	parent := k.GrantScope(parentCtx)
 	if share {

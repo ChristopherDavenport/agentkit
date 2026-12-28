@@ -199,6 +199,27 @@ lists each tool with its label once, which is how a product names the
 libraries' tools to a policy whose default asks. The kit does not allow
 them itself: whether a library's tool runs unasked is a decision.
 
+## Several agents of one host
+
+`WithDefinition(d)` builds one agent out of what the other options say
+the host has. A `Definition` is a plain value: its name, prompt, the
+parts it is shown, its tools, skills and MCP servers by name, its memory
+scopes. What it leaves out it does not have, and a name the host lacks is
+an error from `New`:
+
+```go
+lead, err := agentkit.New(ctx, append(host, agentkit.WithDefinition(primary), agentkit.WithSession(store, header))...)
+helper, err := agentkit.New(ctx, append(host, agentkit.WithDefinition(support), agentkit.WithRecorder(lead.Recorder()))...)
+childCtx, err := helper.StartChild(ctx, agentsession.NewSpawnID())
+```
+
+Each kit has its own prompt, catalogue, memory block and compaction, and
+one kit serves many contexts, each folding on its own. They share a
+connected server with `WithMCPRemote`, and one session, in which each run
+is recorded with its own kit's parts. `d.Within(maker)` is the narrower of
+two definitions: what an agent may give one it makes, settled before `New`,
+which never asks who is asking. A definition holds no permission.
+
 ## What it also exposes
 
 A front needs things a `Config` cannot carry: `kit.Engine()` for
@@ -351,6 +372,11 @@ keeps each user's OAuth grant across restarts with
 `mcpclient.StoreTokens`, keyed by the server and that user
 (`WithMCPTransport` shows the wiring).
 
+`WithMemoryServer` takes the memory from an MCP server, agentmemory's, in
+place of a store: the same block and tools over the scopes the host names,
+for an agent whose memory another process holds or several share. One
+transport is one kit's, so each agent has its own connection.
+
 `WithChildAgent` is the in-process one, and it exists for a different
 reason than a seam: it binds the child's observer and run context to
 the session recorder, which only the kit has, because only the kit
@@ -381,14 +407,14 @@ a2a.
 
 | library | version |
 |---|---|
-| `openresponses` | v0.0.26 |
-| `agenttool`, `agenttool/mcpclient` | v0.0.39 |
-| `agentturn`, `agentturn/session` | v0.0.56 |
-| `agentsession` | v0.0.47 |
+| `openresponses` | v0.0.27 |
+| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.51 |
+| `agentturn`, `agentturn/session` | v0.0.66 |
+| `agentsession` | v0.0.49 |
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.14 |
-| `agentmemory` | v0.0.15 |
-| `agentpolicy` | v0.0.22 |
+| `agentmemory`, `agentmemory/server` | v0.0.16 |
+| `agentpolicy` | v0.0.23 |
 
 Every sibling is required at a released version with no `replace`, and
 `make no-replace` enforces it: the kit is the module that proves the

@@ -166,7 +166,7 @@ type skillGrants struct {
 
 // childScopes is the grant scopes of the child agents run under each
 // scope, recorded when the child's run context is made,
-// [Kit.childContext], whenever the kit has an engine, whether or not the
+// [Kit.childContext], whether or not the
 // child reads a skill and whether or not the kit has skill grants: a
 // front may grant under a child's scope too, so [Kit.RevokeSkillGrants]
 // ends them with their conversation, a grandchild's is reached through a
@@ -176,11 +176,29 @@ type skillGrants struct {
 // held under it, [Kit.endChildCall], so a conversation that is never
 // ended does not keep one per child run. parents is the same links
 // the other way, each child scope's parent, which [Kit.compactionOf]
-// follows to a child's conversation.
+// follows to a child's conversation, and started the scopes that are
+// conversations of their own to it, [Kit.StartChild]'s.
 type childScopes struct {
 	mu       sync.Mutex
 	children map[string]map[string]bool
 	parents  map[string]string
+	started  map[string]bool
+}
+
+// start marks scope, linked already, as a child the host started.
+func (c *childScopes) start(scope string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.started == nil {
+		c.started = map[string]bool{}
+	}
+	c.started[scope] = true
+}
+
+func (c *childScopes) isStarted(scope string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.started[scope]
 }
 
 // link records scope as a child scope of parent.
@@ -225,6 +243,7 @@ func (c *childScopes) unlink(parent, scope string, empty func(string) bool) bool
 	}
 	delete(c.children, scope)
 	delete(c.parents, scope)
+	delete(c.started, scope)
 	return true
 }
 
@@ -264,6 +283,7 @@ func (c *childScopes) take(scope string) []string {
 	for _, child := range children {
 		delete(c.children, child)
 		delete(c.parents, child)
+		delete(c.started, child)
 	}
 	delete(c.children, scope)
 	sort.Strings(children)
