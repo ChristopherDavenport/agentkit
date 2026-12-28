@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.34 - 2026-12-28
 
 Coming from v0.0.33: no name or signature of agentkit's own is gone. What
 breaks comes from the libraries it requires now, and the first two say nothing
