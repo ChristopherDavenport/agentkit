@@ -104,9 +104,14 @@ when they are forgotten.
   and `ClearCompactionBudgetFor` lets go of an ended one, budget or none.
 - Changed: a kit stops offering the tools of an MCP server somebody else
   closed, `Remote.State` saying `StateClosed`, as it does its own at `Close`.
-- Changed: requires the releases after agentturn and agentturn/session
-  v0.0.65, agenttool and agenttool/mcpclient v0.0.50, agentsession v0.0.48 and
-  agentmemory v0.0.15, and openresponses v0.0.27.
+- Changed: requires agentturn and agentturn/session v0.0.66, agenttool and
+  agenttool/mcpclient v0.0.51, agentsession v0.0.49, agentmemory v0.0.16 and
+  agentpolicy v0.0.23. Two things break there for a host that calls the engine
+  itself: `Engine.Answers` leaves a person's own ask to the person, and
+  returns the other answers with `ErrUnanswered`; and `Engine.ResetReviews`
+  takes the context that names the conversation.
+- Changed: `RecordEach` of `examples/a2a` takes the names of the tools that call
+  other agents, for `session.WithCalleeTools`.
 - Fixed: `VerdictConsent`, and so `WithEvents`: a call the user's own rule
   allows, held since a call beside it is asked about, keeps the rule's consent
   when it is released. Its tasks' events had none and started no run.

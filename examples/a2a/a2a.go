@@ -95,7 +95,12 @@ func Serve(ctx context.Context, kit *agentkit.Kit, url, version string, opts ...
 // server's connection is the kit's rather than a conversation's: its
 // identity every conversation shares. A server that needs that per
 // conversation or per user builds a kit for each.
-func RecordEach(kit *agentkit.Kit, store agentsession.Store, cwd string) fronta2a.Option {
+//
+// callees are the names of the kit's tools that call other agents, as
+// [Peer] makes: a call of one is linked in the session to the agent it
+// reached (session.WithCalleeTools). Without its name the session does
+// not say where that work was done.
+func RecordEach(kit *agentkit.Kit, store agentsession.Store, cwd string, callees ...string) fronta2a.Option {
 	type conversation struct {
 		id    string // the session ID
 		tasks int    // the tasks running in it
@@ -116,7 +121,7 @@ func RecordEach(kit *agentkit.Kit, store agentsession.Store, cwd string) fronta2
 		}
 	}
 	return fronta2a.WithRecorderFor(func(ctx context.Context, contextID string, a *agentturn.Agent) (context.Context, func(), error) {
-		parts := session.WithInstructionsParts(kit.PartsFor)
+		parts, links := session.WithInstructionsParts(kit.PartsFor), session.WithCalleeTools(callees...)
 		// Held across the open, so two first messages of one context do
 		// not each start a session.
 		mu.Lock()
@@ -127,9 +132,9 @@ func RecordEach(kit *agentkit.Kit, store agentsession.Store, cwd string) fronta2
 			err error
 		)
 		if seen {
-			rec, _, err = session.Resume(ctx, store, c.id, parts)
+			rec, _, err = session.Resume(ctx, store, c.id, parts, links)
 		} else {
-			rec, _, err = session.Start(ctx, store, agentsession.Header{CWD: cwd}, parts)
+			rec, _, err = session.Start(ctx, store, agentsession.Header{CWD: cwd}, parts, links)
 		}
 		if err != nil {
 			return nil, nil, err
