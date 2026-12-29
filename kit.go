@@ -116,6 +116,8 @@ type Kit struct {
 	sess    atomic.Pointer[agentsession.Session]
 	seed    agentturn.Transcript
 	seedOps []agentturn.Option
+	// seedPending are the calls pending in seedOps, as the record has them.
+	seedPending []agentturn.PendingCall
 	// failedFold is session.CompactOptions of the session New opened:
 	// the last fold on its path that failed, which the fold backs off
 	// from.
@@ -559,6 +561,11 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		}
 		k.grants.regrant(agentpolicy.ContextWithGrantScope(ctx, k.resumeScope(ctx, k.rec, "")), sess, k.grants.scoped, opts...)
 		k.grants.gmu.Unlock()
+	}
+	// The waiting calls after the tools, the servers and the grants, which
+	// the engine reads them with.
+	if k.seedOps, err = k.rereadPending(ctx, k.sess.Load(), k.seedOps, k.seedPending); err != nil {
+		return fail(err)
 	}
 	k.mu.Lock()
 	k.built = true
@@ -1140,7 +1147,7 @@ func (k *Kit) openSession(ctx context.Context, s *settings) error {
 	// where the failures are reported, so they are read here and not in
 	// the accessors. The recorder's read options read a fork's origin, so
 	// a call the fork's prefix holds is read with its dispatch there.
-	if k.seed, k.seedOps, err = seedOf(ctx, sess, rec); err != nil {
+	if k.seed, k.seedOps, k.seedPending, err = seedOf(ctx, sess, rec); err != nil {
 		return err
 	}
 	if s.compactSet {
@@ -2879,7 +2886,8 @@ func RecorderFromContext(ctx context.Context) *session.Recorder {
 // the grant decides. It is the key [agentpolicy.ContextWithGrantScope]
 // puts on the context of every call the kit's engine decides, and a
 // product that calls the engine itself on a conversation's behalf,
-// [agentpolicy.Engine.Answers] on a Resume, [agentpolicy.Engine.GrantsFor]
+// [agentpolicy.Engine.Answers], [agentpolicy.Engine.Release] or
+// [agentpolicy.Engine.Reopen] on a Resume, [agentpolicy.Engine.GrantsFor]
 // to show the grants in force, or [agentpolicy.Engine.RevokeScope] when
 // the conversation ends, puts it on the context it calls with:
 //
@@ -4472,7 +4480,16 @@ func (k *Kit) Transcript() agentturn.Transcript {
 // returns, the model each reasoning item on it came from, so a request
 // to another model leaves the earlier model's reasoning out as a live
 // agent does, and the calls pending there, so an approval after a
-// restart runs a call again only when its tool says it may. The skill grants
+// restart runs a call again only when its tool says it may. The calls that
+// wait on an answer are as the kit's engine reads them now
+// ([agentpolicy.Engine.Reopen]), which New asks once its tools, servers and
+// grants are in place: one asked about shows today's question, one the
+// rules now deny waits as a held call, which the next Resume or Prompt
+// refuses, and an approval runs the arguments this process decided on. A
+// call the engine cannot read yet, its tool on a server not connected, is
+// as the record has it, and [Control.Resume] reads it. That reading calls
+// the hooks folded into the engine's decision, as deciding the call did;
+// it runs nothing and writes nothing. The skill grants
 // the task had are the engine's, and [New] made them again, under
 // [WithSkillGrants], from the session's records. It is nil for no
 // session and under [WithRecorder], whose owner seeds the agent, so a
@@ -4506,33 +4523,85 @@ func (k *Kit) ReadAgentOptions(ctx context.Context) ([]agentturn.Option, error) 
 	if sess == nil {
 		return nil, nil
 	}
-	_, opts, err := seedOf(ctx, sess, k.rec)
-	return opts, err
+	_, opts, pending, err := seedOf(ctx, sess, k.rec)
+	if err != nil {
+		return nil, err
+	}
+	return k.rereadPending(ctx, sess, opts, pending)
+}
+
+// rereadPending is opts, which seed an agent with the calls pending at
+// sess's leaf, with those calls as the kit's engine reads them now,
+// [agentpolicy.Engine.Reopen]: the rules may not be the ones they were
+// deferred under, and what a claim rewrote their arguments to may hold in
+// no process but the one that made it. They are read under the run that
+// left them, in the conversation's grant scope, as [Control.Resume]
+// releases them. It runs no call and writes nothing.
+func (k *Kit) rereadPending(ctx context.Context, sess *agentsession.Session, opts []agentturn.Option, pending []agentturn.PendingCall) ([]agentturn.Option, error) {
+	if k.engine == nil || len(pending) == 0 {
+		return opts, nil
+	}
+	run := runOfPending(sess, pending)
+	ctx = agentpolicy.ContextWithGrantScope(ctx, k.resumeScope(ctx, k.rec, ""))
+	ctx = agentturn.ContextWithRunID(session.ContextWithSessionID(ContextWithRecorder(ctx, k.rec), k.rec.SessionID()), run)
+	now, err := k.reopen(ctx, run, pending)
+	if err != nil {
+		return nil, err
+	}
+	return append(slices.Clip(opts), agentturn.WithPending(now)), nil
+}
+
+// reopen is pending, the calls that wait under run, as the engine reads
+// them now, under ctx.
+func (k *Kit) reopen(ctx context.Context, run string, pending []agentturn.PendingCall) ([]agentturn.PendingCall, error) {
+	now, err := k.engine.Reopen(ctx, &agentturn.RunEnd{RunID: run, Reason: agentturn.ReasonInputRequired, Pending: k.withTools(ctx, pending)})
+	if err != nil {
+		return nil, fmt.Errorf("agentkit: reading the waiting calls again: %w", err)
+	}
+	for i := range now {
+		now[i].Tool = pending[i].Tool
+	}
+	return now, nil
+}
+
+// withTools is pending with the tool of each call that names none, one
+// read back from a record, from the kit's lookup: an engine the kit was
+// given may have no lookup of its own ([agentpolicy.WithToolsFor]), and
+// without the tool it cannot read the call.
+func (k *Kit) withTools(ctx context.Context, pending []agentturn.PendingCall) []agentturn.PendingCall {
+	out := slices.Clone(pending)
+	for i, p := range out {
+		if p.Call != nil && p.Tool == nil {
+			out[i].Tool, _ = k.LookupToolFor(ctx, p.Call.Name)
+		}
+	}
+	return out
 }
 
 // seedOf reads what an agent continuing sess is seeded with, as rec
 // reads it: the transcript at the leaf and the options that carry it,
-// with the reasoning models and the calls pending there.
-func seedOf(ctx context.Context, sess *agentsession.Session, rec *session.Recorder) (agentturn.Transcript, []agentturn.Option, error) {
+// with the reasoning models and the calls pending there, and those calls.
+func seedOf(ctx context.Context, sess *agentsession.Session, rec *session.Recorder) (agentturn.Transcript, []agentturn.Option, []agentturn.PendingCall, error) {
 	read := append(rec.ReadOptions(), session.WithContext(ctx))
 	seed, err := session.Transcript(sess, read...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("agentkit: reading the session's context: %w", err)
+		return nil, nil, nil, fmt.Errorf("agentkit: reading the session's context: %w", err)
 	}
 	opts, err := session.AgentOptions(sess, read...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("agentkit: reading the session's pending calls: %w", err)
+		return nil, nil, nil, fmt.Errorf("agentkit: reading the session's pending calls: %w", err)
 	}
 	// A hold recorded before agentturn/session v0.0.23 carries neither
 	// held nor subject; the kit's verdict entry beside it does.
 	pending, err := session.Pending(sess, read...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("agentkit: reading the session's pending calls: %w", err)
+		return nil, nil, nil, fmt.Errorf("agentkit: reading the session's pending calls: %w", err)
 	}
 	if held, ok := holdsFromVerdicts(sess, pending); ok {
+		pending = held
 		opts = append(opts, agentturn.WithPending(held))
 	}
-	return seed, opts, nil
+	return seed, opts, pending, nil
 }
 
 // SessionID is the ID of the session, or "" when there is none.

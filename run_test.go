@@ -259,7 +259,7 @@ func TestThePolicyEngineGatesARealRun(t *testing.T) {
 	}
 
 	// Releasing the hold through the engine finishes the run.
-	answers, err := kit.Engine().Release(t.Context(), end, agentturn.Approve(end.Pending[0].Call.CallID).WithBy(agentpolicy.ByHuman))
+	answers, err := kit.Engine().Release(agentpolicy.ContextWithGrantScope(t.Context(), kit.GrantScope(t.Context())), end, agentturn.Approve(end.Pending[0].Call.CallID).WithBy(agentpolicy.ByHuman))
 	if err != nil {
 		t.Fatal(err)
 	}

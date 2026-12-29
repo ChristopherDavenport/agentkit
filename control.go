@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/ChristopherDavenport/agentmemory"
+	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -53,6 +55,8 @@ type Control struct {
 	// agent reports no run until its first, and the engine keeps what it
 	// held under the run that deferred it.
 	seedRun string
+	// reading is set while the waiting calls are read again.
+	reading atomic.Bool
 }
 
 var _ agentturn.Control = (*Control)(nil)
@@ -273,17 +277,178 @@ func (c *Control) RunContext(ctx context.Context) context.Context {
 // outputs went in, wait under the new run ([agentpolicy.Engine.Resumed]
 // with no answers), and the rest of the old run is forgotten
 // ([agentpolicy.Engine.Forget]), since nothing will release them.
+//
+// The pending calls may wait on nobody, all of them held and none a
+// question ([Control.Permissions] lists nothing), as after a restart under
+// rules that deny the call a person was asked about. So a prompt that
+// answers no call reads them again first ([Control.Reopen]), and when no
+// question is left it opens with an output for each: a call the rules deny
+// has the policy's refusal, and one they allow does not run because
+// somebody said something else, the model reading that it may call it
+// again. The outputs are the policy's on the record, and the prompt is
+// taken with them or not at all. While a question is left, or while another
+// Reopen reads the calls, the agent refuses the prompt,
+// [agentturn.ErrInputRequired].
 func (c *Control) Prompt(ctx context.Context, items ...openresponses.Item) (*agentturn.RunEnd, error) {
-	before := c.agent.State()
 	ctx = c.RunContext(ctx)
-	end, err := c.agent.Prompt(ctx, items...)
-	if eng := c.kit.Engine(); eng != nil && end != nil && len(before.Pending) > 0 {
-		run := c.pendingRun(before)
-		was := &agentturn.RunEnd{RunID: run, Reason: agentturn.ReasonInputRequired, Pending: before.Pending}
-		eng.Resumed(ctx, was, nil, end)
-		eng.Forget(run)
+	eng := c.kit.Engine()
+	if eng == nil || len(items) == 0 || len(c.agent.State().Pending) == 0 {
+		return c.agent.Prompt(ctx, items...)
+	}
+	first, _ := agentturn.Unhide(items[0])
+	_, answered := first.(*openresponses.FunctionCallOutput)
+	read, err := false, error(nil)
+	if !answered {
+		if read, err = c.reread(ctx); err != nil {
+			return nil, err
+		}
+	}
+	st := c.agent.State()
+	was := c.pendingEnd(st)
+	var answers []agentturn.Answer
+	if read && !st.Running && len(c.Permissions(was)) == 0 {
+		if answers, err = c.passOver(ctx, was); err != nil {
+			return nil, err
+		}
+	}
+	outs := make([]openresponses.Item, 0, len(answers)+len(items))
+	for _, a := range answers {
+		outs = append(outs, a.Item())
+	}
+	end, err := c.agent.Prompt(ctx, append(outs, items...)...)
+	if end != nil {
+		eng.Resumed(ctx, was, answers, end)
+		eng.Forget(was.RunID)
 	}
 	return end, err
+}
+
+// What the model reads for a held call a prompt went past, and why on the
+// record.
+const (
+	passedOverText   = "The call was held and did not run, and the conversation went on. Call it again if it is still needed."
+	mayHaveRunText   = "The call was cut off before it finished and may have run; it was not run again, and the conversation went on."
+	passedOverReason = "not released: the conversation went on"
+)
+
+// passOver is an output for each call of end, none of which waits on a
+// person: the engine's refusal, or for a call it would release that the
+// prompt went past it.
+func (c *Control) passOver(ctx context.Context, end *agentturn.RunEnd) ([]agentturn.Answer, error) {
+	ctx = c.deciding(ctx, end.RunID)
+	end.Pending = c.kit.withTools(ctx, end.Pending)
+	answers, err := c.kit.Engine().Release(ctx, end)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range answers {
+		if a.Output != nil {
+			continue
+		}
+		text := passedOverText
+		if slices.ContainsFunc(end.Pending, func(p agentturn.PendingCall) bool { return callIDOf(p) == a.CallID && p.MayHaveRun() }) {
+			text = mayHaveRunText
+		}
+		answers[i] = agentturn.Output(openresponses.NewFunctionCallOutput(a.CallID, text)).
+			WithBy(agentsession.ByPolicy).WithReason(passedOverReason)
+	}
+	return answers, nil
+}
+
+// Reopen reads the calls that wait on an answer again under the rules in
+// force ([agentpolicy.Engine.Reopen]) and gives them to the agent, so
+// [Control.Permissions], and [Control.State]'s pending calls, show the
+// questions as they are now: with today's reason, without a call the rules
+// now deny, and in State with the arguments an approval runs, a stamp of
+// this process among them. Call it
+//
+//   - after the rules changed to stay while a question was open, by
+//     [agentpolicy.Engine.SetPolicy] or a grant; the kit changes no policy
+//     of its own accord;
+//   - for an agent the host seeded with pending calls itself, as under
+//     [WithRecorder]. The options [Kit.AgentOptions] and
+//     [Kit.ReadAgentOptions] give are read already.
+//
+// A call it finds denied stays refused, even when the rules change back:
+// the question is gone for good. So it is not for rules that change for a
+// while, a mode a person enters and leaves with the question still open.
+//
+// It calls the tools' claims and the hooks folded into the engine under
+// ctx, for the calls the rules changed for or the engine does not remember,
+// and none otherwise. It runs nothing and records nothing. One call reads at
+// a time: another meanwhile, a hook's own among them, returns nil at once
+// and changes nothing, so rules that change during a reading may need one
+// more. The agent takes the calls only if it still waits on them as they
+// were when the reading began; a run that answered them, or was cut off
+// with them, wins. In the instant the agent takes them it refuses a run,
+// [agentturn.ErrRunning].
+//
+// Without it [Control.Permissions] lists the questions as last read, which
+// the rules may no longer ask, and State the arguments as last read, which
+// may carry another process's stamp. [Control.Resume] reads the calls
+// itself, refuses one the rules deny, and runs an approval that names no
+// arguments with those decided now; one that names them,
+// [agentturn.ApproveWith], runs what it names. With a run going, no pending
+// call or no engine Reopen does nothing. Nor does it give the agent anything
+// when a run, or another hold such as [Control.ContinueFrom]'s, has the agent
+// once the calls are read: it returns nil, and the next Reopen, Prompt or
+// Resume reads them. The error is ctx's.
+func (c *Control) Reopen(ctx context.Context) error {
+	_, err := c.reread(ctx)
+	return err
+}
+
+// reread is Reopen; it reports false when another call is reading.
+func (c *Control) reread(ctx context.Context) (bool, error) {
+	eng, st := c.kit.Engine(), c.agent.State()
+	if eng == nil || st.Running || len(st.Pending) == 0 {
+		return true, nil
+	}
+	if !c.reading.CompareAndSwap(false, true) {
+		return false, nil
+	}
+	defer c.reading.Store(false)
+	run := c.pendingRun(st)
+	now, err := c.kit.reopen(c.deciding(c.RunContext(ctx), run), run, st.Pending)
+	if err != nil {
+		return true, err
+	}
+	// The check and the set are one step, so a run that dispatched a call
+	// meanwhile is not undone: the call would be one that never ran.
+	err = c.agent.WhileIdle(func() error {
+		at := c.agent.State()
+		moved := c.pendingRun(at) != run
+		if !moved && slices.EqualFunc(at.Pending, st.Pending, waitsAlike) {
+			return c.agent.SetPending(now)
+		}
+		if moved || len(at.Pending) == 0 {
+			eng.Forget(run) // nobody will answer them under it
+		}
+		return nil
+	})
+	if errors.Is(err, agentturn.ErrRunning) {
+		// A run, which answers them and settles them after, or another hold,
+		// a head move that sets what the agent waits on itself.
+		err = nil
+	}
+	return true, err
+}
+
+// waitsAlike reports whether a and b are one call that waits for one reason,
+// not handed to its tool between the two.
+func waitsAlike(a, b agentturn.PendingCall) bool {
+	return callIDOf(a) == callIDOf(b) && a.Reason == b.Reason && a.Dispatched == b.Dispatched && a.IdempotencyKey == b.IdempotencyKey
+}
+
+// pendingEnd is st's pending calls as the end of the run they wait under.
+func (c *Control) pendingEnd(st agentturn.State) *agentturn.RunEnd {
+	return &agentturn.RunEnd{RunID: c.pendingRun(st), Reason: agentturn.ReasonInputRequired, Pending: st.Pending}
+}
+
+// deciding is ctx, a run context, as the engine decided the calls of run
+// under it: in the conversation's grant scope, with the tools of that run.
+func (c *Control) deciding(ctx context.Context, run string) context.Context {
+	return agentturn.ContextWithRunID(agentpolicy.ContextWithGrantScope(ctx, c.kit.GrantScope(ctx)), run)
 }
 
 // pendingRun is the run the calls pending in st wait under in the
@@ -306,6 +471,11 @@ func (c *Control) pendingRun(st agentturn.State) string {
 // waiting on held calls alone, which [Control.Permissions] lists
 // nothing for, is released by Resume with no answers.
 //
+// The release reads each call it would let run under the rules in force,
+// in the conversation's grant scope ([Kit.GrantScope]), when they are not
+// the ones the call was decided under: a call they now deny is refused,
+// approved or not, and a held call they now ask about does not run.
+//
 // The release is in two phases ([agentpolicy.Engine.Release], then
 // [agentpolicy.Engine.Resumed] with the end the resumed run returned):
 // a Resume that did not start, or stopped with calls still pending,
@@ -324,12 +494,22 @@ func (c *Control) Resume(ctx context.Context, answers ...agentturn.Answer) (*age
 	if err := checkAnswers(st.Pending, answers); err != nil {
 		return nil, err
 	}
-	end := &agentturn.RunEnd{
-		RunID:   c.pendingRun(st),
-		Reason:  agentturn.ReasonInputRequired,
-		Pending: st.Pending,
+	end := c.pendingEnd(st)
+	dctx := c.deciding(ctx, end.RunID)
+	end.Pending = c.kit.withTools(dctx, end.Pending)
+	// An approved call the engine does not remember, its tool not there when
+	// the session was resumed, is read first, so that it runs with the
+	// arguments this process decides on and not the ones on the record.
+	unread := &agentturn.RunEnd{RunID: end.RunID, Reason: end.Reason}
+	for _, p := range end.Pending {
+		if _, known := eng.Deferred(end.RunID, callIDOf(p)); !known && slices.ContainsFunc(answers, func(a agentturn.Answer) bool { return a.CallID == callIDOf(p) && a.Output == nil }) {
+			unread.Pending = append(unread.Pending, p)
+		}
 	}
-	answers, err := eng.Release(ctx, end, answers...)
+	if _, err := eng.Reopen(dctx, unread); err != nil {
+		return nil, err
+	}
+	answers, err := eng.Release(dctx, end, answers...)
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +571,9 @@ var _ agentturn.Deliverer = (*Control)(nil)
 // wait for the host's next run. While calls are pending it starts none
 // either, [agentturn.ErrInputRequired], and the Resume that answers them
 // takes the items, so unlike [Control.Prompt] it never starts a run
-// that settles what the kit's engine held. An abort ([Control.Abort])
+// that settles what the kit's engine held. That is so too when no pending
+// call is a question any more and nobody is left to ask: the items wait
+// for the next Prompt or Resume. An abort ([Control.Abort])
 // that arrives after the delivery and before a run takes its items
 // starts none and returns [agentturn.ErrAborted], wrapping the abort's
 // cause, with no end when it found no run to stop: the items stay
@@ -467,8 +649,17 @@ func (c *Control) DropQueued(ctx context.Context) (openresponses.Items, error) {
 // Abort implements [agentturn.Control].
 func (c *Control) Abort() { c.agent.Abort() }
 
-// State implements [agentturn.Control].
-func (c *Control) State() agentturn.State { return c.agent.State() }
+// State implements [agentturn.Control]: the agent's State. An agent seeded
+// with a session's pending calls has run nothing yet and names no run, so
+// RunID is then the run that left the calls pending, the one the kit's
+// engine knows them under ([agentpolicy.Engine.Deferred]).
+func (c *Control) State() agentturn.State {
+	st := c.agent.State()
+	if len(st.Pending) > 0 {
+		st.RunID = c.pendingRun(st)
+	}
+	return st
+}
 
 // Subscribe implements [agentturn.Control]. A subscriber registered
 // after [Kit.Attach] sees an event after the recorder wrote its entry.
@@ -514,14 +705,30 @@ type Permission struct {
 // hold either, a call an abort cut off, is listed with no question. It
 // is nil for an end that is not [agentturn.ReasonInputRequired], and
 // empty for one that waits on held calls alone: Resume with no answers
-// releases those.
+// releases those, and the next Prompt answers them.
+//
+// It reads what is known and calls no hook and no claim, so a view may
+// poll it. A call pending on the agent is listed as the agent has it, which
+// is as [Control.Reopen] last read it, whatever end says of it: after the
+// rules changed, call that first.
 func (c *Control) Permissions(end *agentturn.RunEnd) []Permission {
 	if end == nil || end.Reason != agentturn.ReasonInputRequired {
 		return nil
 	}
 	eng := c.kit.Engine()
+	run := end.RunID
+	if run == "" {
+		run = c.seedRun
+	}
+	current := map[string]agentturn.PendingCall{}
+	for _, p := range c.agent.State().Pending {
+		current[callIDOf(p)] = p
+	}
 	var out []Permission
 	for _, p := range end.Pending {
+		if now, ok := current[callIDOf(p)]; ok {
+			p = now
+		}
 		if p.Call == nil {
 			continue
 		}
@@ -533,7 +740,7 @@ func (c *Control) Permissions(end *agentturn.RunEnd) []Permission {
 			}
 			perm.Reason, perm.Subject = d.Reason, d.Subject
 		case eng != nil:
-			if v, ok := eng.Deferred(end.RunID, p.Call.CallID); ok {
+			if v, ok := eng.Deferred(run, p.Call.CallID); ok {
 				if v.Held {
 					continue
 				}
@@ -649,6 +856,9 @@ func (c *Control) ContinueFrom(ctx context.Context, entryID string) (err error) 
 			}
 			if rerr := session.MoveTo(ctx, c.agent, rec, prevLeaf); rerr != nil {
 				errs = append(errs, rerr)
+			} else if rerr := c.agent.SetPending(prev.Pending); rerr != nil {
+				// The record has the waiting calls as they were first held.
+				errs = append(errs, rerr)
 			} else if rerr := rehold(); rerr != nil {
 				errs = append(errs, rerr)
 			} else if rerr := c.markHead(ctx, rec, s); rerr != nil {
@@ -702,7 +912,7 @@ func (c *Control) ContinueFrom(ctx context.Context, entryID string) (err error) 
 	if eng := c.kit.Engine(); eng != nil && len(prev.Pending) > 0 {
 		// The calls the head left behind will not be answered: what
 		// the engine held of their run goes with them.
-		eng.Forget(prev.RunID)
+		eng.Forget(c.pendingRun(prev))
 	}
 	return nil
 }

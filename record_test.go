@@ -291,7 +291,7 @@ func TestAHumanApprovalIsRecordedWithItsBy(t *testing.T) {
 	if len(end.Pending) != 1 {
 		t.Fatalf("pending = %d, want the held call", len(end.Pending))
 	}
-	answers, err := kit.Engine().Release(t.Context(), end,
+	answers, err := kit.Engine().Release(agentpolicy.ContextWithGrantScope(t.Context(), kit.GrantScope(t.Context())), end,
 		agentturn.Approve(end.Pending[0].Call.CallID).WithBy(agentpolicy.ByHuman))
 	if err != nil {
 		t.Fatal(err)

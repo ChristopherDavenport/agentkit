@@ -5,7 +5,7 @@ go 1.25.0
 require (
 	github.com/ChristopherDavenport/agentmemory v0.0.16
 	github.com/ChristopherDavenport/agentmemory/server v0.0.16
-	github.com/ChristopherDavenport/agentpolicy v0.0.23
+	github.com/ChristopherDavenport/agentpolicy v0.0.24
 	github.com/ChristopherDavenport/agentsession v0.0.49
 	github.com/ChristopherDavenport/agentskill v0.0.14
 	github.com/ChristopherDavenport/agentsmd v0.0.6

@@ -2031,7 +2031,28 @@ Eleven things, all outside `agentturn.Config`:
   carry the recorder's blob reader, without which a sidecar session's
   transcript is refused with `session.ErrNoBlobReader`;
   `Control.ContinueFrom`'s `session.MoveTo` reads the branch with them
-  as well.
+  as well. With an engine, the calls that wait on an answer are read
+  again before they are given to the agent, since the rules may have
+  changed while no process ran, and what a claim wrote into a call's
+  arguments, a stamp, may hold only in the process that wrote it. The
+  calls are the session's, under the run that left them, its last run
+  end's, and in the conversation's grant scope. The kit does this last
+  in `New`, once the tools, the servers and the skill grants are in
+  place, and again in `ReadAgentOptions`:
+
+  ```go
+  pending, _ := session.Pending(sess, rec.ReadOptions()...)
+  scoped := agentpolicy.ContextWithGrantScope(ctx, conversation(ctx))
+  waiting := &agentturn.RunEnd{RunID: lastRun, Reason: agentturn.ReasonInputRequired, Pending: pending}
+  pending, _ = engine.Reopen(scoped, waiting) // runs nothing, records nothing
+  opts = append(opts, agentturn.WithPending(pending))
+  ```
+
+  `Reopen` finds a call's tool through the lookup the engine was built
+  with; the kit sets `PendingCall.Tool` from `kit.LookupToolFor` for an
+  engine of the product's that has none. Under `WithRecorder` the owner
+  seeds the agent, so it takes this step itself, or calls
+  `Control.Reopen`.
 - `Kit.LookupToolFor(ctx, name)` reads the union the provider last
   returned to the run the context belongs to, and is what the kit's
   engine is given through `agentpolicy.WithToolsFor`; `Kit.LookupTool(name)`
@@ -2229,9 +2250,30 @@ Eleven things, all outside `agentturn.Config`:
   context); that is its `RunContext`. By hand,
   `ContextWithQuestions` alone routes them, with no `Control` to name. `Resume` is `engine.Release` with
   an end of the agent's pending calls, under the run that left them
-  pending (the session's last run end for an agent seeded with them),
-  then `agent.Resume`, then `engine.Resumed` with the end the run
-  returned. A `Prompt` that answers pending calls with their outputs,
+  pending (the session's last run end for an agent seeded with them,
+  which is the `RunID` its `State` gives), then `agent.Resume`, then
+  `engine.Resumed` with the end the run returned. The context `Release`
+  gets carries the conversation's grant scope and that run, so a rule
+  denied in the conversation counts. An approved call the engine does not
+  remember goes through `engine.Reopen` first, so it runs with the
+  arguments decided now. `Reopen` is `engine.Reopen` of the pending
+  calls on the same context, then `agent.SetPending`; a host calls it
+  after it changed the rules to stay, by `engine.SetPolicy` say, while a
+  question is open, or for an agent it seeded itself. A call it finds denied
+  stays refused even when the rules change back. The reading may call hooks
+  and take time, so it is done with the agent free, and then the check that
+  the agent still waits on the same calls under the same run and the
+  `SetPending` are one step, under `agent.WhileIdle`. Otherwise a run that
+  was started and cut off meanwhile is undone, and a call it handed to its
+  tool looks as if it never ran, and runs again. When the run is another,
+  the result is dropped and `engine.Forget` drops the old run. Only one
+  reading goes at a time. `Permissions` only lists what
+  that left and calls nothing. When no pending call is a question any
+  more, a `Prompt` that brings no output is one `agent.Prompt` that opens
+  with the outputs: `engine.Release` with no answers, each output it
+  gives as `Answer.Item()`, and for a call it would release an output by
+  the policy saying it did not run. The model reads the
+  refusals and then the prompt. A `Prompt` that answers pending calls with their outputs,
   and a head move that leaves them, are followed by `engine.Resumed`
   with no answers, for the calls still pending, and `engine.Forget` of
   their run. `Queue` is `rec.Queue`, `Deliver`, which makes the
@@ -2286,7 +2328,7 @@ Eleven things, all outside `agentturn.Config`:
   	_ = agent.SetConfig(cfg)
   }
   rec.Requeue(ctx, agent)
-  before := agent.State()
+  before := agent.State() // for a seeded agent RunID is empty: use lastRun
   end, _ := agent.Prompt(run(ctx), prompt)
   if len(before.Pending) > 0 && end != nil {
   	was := &agentturn.RunEnd{RunID: before.RunID, Reason: agentturn.ReasonInputRequired, Pending: before.Pending}
@@ -2295,7 +2337,20 @@ Eleven things, all outside `agentturn.Config`:
   }
   st := agent.State()
   end = &agentturn.RunEnd{RunID: st.RunID, Reason: agentturn.ReasonInputRequired, Pending: st.Pending}
-  answers, _ = kit.Engine().Release(run(ctx), end, answers...)
+  scoped := agentpolicy.ContextWithGrantScope(run(ctx), kit.GrantScope(run(ctx)))
+  scoped = agentturn.ContextWithRunID(scoped, st.RunID)
+  now, _ := kit.Engine().Reopen(scoped, end) // after the rules changed
+  _ = agent.WhileIdle(func() error {
+  	// Every run has an ID of its own, so with no head move or SetPending
+  	// of the host's meanwhile it says enough; the kit compares each call.
+  	if agent.State().RunID != st.RunID { // a run took the calls: read what it left
+  		kit.Engine().Forget(end.RunID)
+  		return nil
+  	}
+  	end.Pending = now
+  	return agent.SetPending(now) // what to ask the person now
+  })
+  answers, _ = kit.Engine().Release(scoped, end, answers...)
   next, _ := agent.Resume(run(ctx), answers...)
   kit.Engine().Resumed(run(ctx), end, answers, next)
   ```
