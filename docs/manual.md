@@ -1980,6 +1980,33 @@ fewer options:
 Without a definition, `WithMemory` over read scopes alone
 (`WithMemoryReadScopes`) is built the same way.
 
+## An MCP server's events: `WatchMCPEvents`
+
+Nothing of the kit's: it is `remote.EventsOffered`, `remote.ListEvents` to
+leave out the types that cannot be polled, and for each type
+
+```go
+agent.Watch(kitRunContext, agentturn.WatchedSource{
+	ID:          mcpclient.SourceID(server, typ, args),
+	Source:      server + " " + typ,
+	Consent:     consent,                     // yours, or none
+	Cursors:     cursors,                     // over agentkit.DirCursors(dir)
+	Seen:        session.SeenSourceEvents(sess, id, 256),
+	MaxFailures: math.MaxInt,                 // the backoff ends at a minute
+	Src:         source,
+})
+```
+
+where `source` is `remote.EventSource(mcpclient.EventLoop{Name: typ, Arguments:
+args})` behind a source of your own that calls `remote.Refresh` first when
+`remote.State` is not live, and returns nil, which ends the watch, for a closed
+remote (`mcpclient.ErrClosed`), a server that offers no events any more, and
+`mcpclient.EventsCodeForbidden`. `cursors` is a `CursorStore` of your own, which
+puts the watcher's name before the id, answers `Load` with what this watch saved
+last, and tells you when the store cannot be read or saved, since the agent goes
+on trying and only `agentturn.Config.OnWatchError` hears of a save. Keep from
+saying the same words at every try. Call it all after `Control.TakeUp`.
+
 ## What the kit does that no line here covers
 
 Eleven things, all outside `agentturn.Config`:

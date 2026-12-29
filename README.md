@@ -363,6 +363,11 @@ and hook are read as the engine reads them.
 `kit.ReloadSkills(ctx)` discovers the skills again, for an agent that
 writes a skill and uses it in the same conversation.
 
+`agentkit.WatchMCPEvents` has an agent woken by an MCP server's events
+(experimental), and `agentkit.DirCursors` keeps where each subscription
+is between processes. Who allowed the events to start runs is the
+host's to say; without it they wait for the next run.
+
 A person can invoke a skill themselves. `kit.SkillMessage(ctx, name,
 args, trust)` is the message a product sends for it, composed from the
 skill's instructions, and the turn that takes the message makes the

@@ -33,6 +33,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   until nothing this Control took is in hand and the agent's tasks are at rest.
   `Agent.WaitForTasks` alone returns too early after an `Accept` to an idle
   agent, before the run that takes the input has begun.
+- `WatchMCPEvents(ctx, agent, MCPEventWatch{...})` (experimental, agenttool RFC
+  0002) has an agent watch an MCP server's events: it leaves out what the server
+  does not offer, starts the server again when its session ended, goes on through
+  an outage and reports each failure, a cursor that cannot be read or saved among
+  them, the same words not again within ten minutes. `Consent` is the host's word, passed on as given. `Watcher` keeps the
+  places of agents apart that share a cursor store and must each hear every event.
+- `DirCursors(dir)`, a cursor store with one private file for each source and
+  watcher, which several processes may share. It refuses a directory or file
+  another user could write (unix).
 
 ### Changed
 
