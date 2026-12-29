@@ -54,6 +54,8 @@ type Control struct {
 	// agent reports no run until its first, and the engine keeps what it
 	// held under the run that deferred it.
 	seedRun string
+	// hand is what WaitForRest waits for beside the agent.
+	hand inHand
 	// reading is set while the waiting calls are read again.
 	reading atomic.Bool
 	// tookUp is set once TakeUp has read the record and begins to change it.
@@ -291,6 +293,7 @@ func (c *Control) RunContext(ctx context.Context) context.Context {
 // Reopen reads the calls, the agent refuses the prompt,
 // [agentturn.ErrInputRequired].
 func (c *Control) Prompt(ctx context.Context, items ...openresponses.Item) (*agentturn.RunEnd, error) {
+	defer c.hand.take()()
 	ctx = c.RunContext(ctx)
 	eng := c.kit.Engine()
 	if eng == nil || len(items) == 0 || len(c.agent.State().Pending) == 0 {
@@ -480,6 +483,7 @@ func (c *Control) pendingRun(st agentturn.State) string {
 // one call, are refused first, and a pending call nobody answers is
 // [agentpolicy.ErrUnanswered]; neither changes anything.
 func (c *Control) Resume(ctx context.Context, answers ...agentturn.Answer) (*agentturn.RunEnd, error) {
+	defer c.hand.take()()
 	ctx = c.RunContext(ctx)
 	eng := c.kit.Engine()
 	if eng == nil {
@@ -564,6 +568,7 @@ var _ agentturn.Deliverer = (*Control)(nil)
 // that serves several conversations, the conversation's on ctx
 // ([ContextWithRecorder]), as RunContext puts the kit's there.
 func (c *Control) Deliver(ctx context.Context, items ...openresponses.Item) (bool, *agentturn.RunEnd, error) {
+	defer c.hand.take()()
 	ctx = c.RunContext(ctx)
 	if rec := RecorderFromContext(ctx); rec != nil {
 		return rec.Deliver(ctx, c.agent, items...)
@@ -586,11 +591,21 @@ var _ agentturn.Accepter = (*Control)(nil)
 // queued entry carrying deliver before the agent accepts it
 // ([session.Recorder.Accept]). An error means nothing was delivered.
 func (c *Control) Accept(ctx context.Context, items ...openresponses.Item) (*agentturn.Delivery, error) {
+	done := c.hand.take()
 	ctx = c.RunContext(ctx)
+	accept := c.agent.Accept
 	if rec := RecorderFromContext(ctx); rec != nil {
-		return rec.Accept(ctx, c.agent, items...)
+		accept = func(ctx context.Context, items ...openresponses.Item) (*agentturn.Delivery, error) {
+			return rec.Accept(ctx, c.agent, items...)
+		}
 	}
-	return c.agent.Accept(ctx, items...)
+	d, err := accept(ctx, items...)
+	if err != nil {
+		done()
+		return nil, err
+	}
+	go func() { <-d.Done(); done() }()
+	return d, nil
 }
 
 // Queue implements [agentturn.Control]: with a recorder, each item is

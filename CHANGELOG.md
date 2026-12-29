@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its sources after it. A host did this by hand with
   `agentturn/session`'s `OpenTasks`, `EndLostSources`, `EndOffPath` and
   `ReplayAnswers`, in an order of its own. Experimental, as tasks are.
+- `Control.WaitForRest(ctx)`, for a host that ends when its input does: it waits
+  until nothing this Control took is in hand and the agent's tasks are at rest.
+  `Agent.WaitForTasks` alone returns too early after an `Accept` to an idle
+  agent, before the run that takes the input has begun.
 
 ### Changed
 

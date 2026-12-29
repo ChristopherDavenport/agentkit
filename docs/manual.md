@@ -2332,7 +2332,8 @@ Eleven things, all outside `agentturn.Config`:
   before the agent takes the items, `rec` being the kit's or, without
   one, the conversation's on ctx (`agentkit.RecorderFromContext`), or
   `agent.Deliver` and `agent.Accept` with neither, all under the run
-  context above. Under `WithQuestionEvents`, an
+  context above. `WaitForRest` is `delivery.Wait` of each `Accept`, the
+  return of each other call, and then `agent.WaitForTasks(ctx)`. Under `WithQuestionEvents`, an
   agent whose config has no `ToolElicitor` is given the kit's with
   `agent.SetConfig`. It hands the agent what a resumed session owes,
   `rec.Requeue(ctx, agent)`. `TakeUp` is `session.ReplayAnswers` with the
