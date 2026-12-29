@@ -1242,9 +1242,7 @@ func TestTheManualsReleaseByHand(t *testing.T) {
 		end.Pending = now
 		return agent.SetPending(now) // what to ask the person now
 	})
-	answers, _ = kit.Engine().Release(scoped, end, answers...)
-	next, _ := agent.Resume(run(ctx), answers...)
-	kit.Engine().Resumed(run(ctx), end, answers, next)
+	_, _ = agent.Resume(run(ctx), answers...) // BeforeRelease releases and settles
 	// The block's end.
 
 	if ran := w.ran.sorted(); !slices.Equal(ran, []string{"danger"}) || !strings.Contains(w.outputs(), "call-safe: The call waited for an answer and did not run. Denied by policy: ") {
@@ -1259,5 +1257,49 @@ func TestTheManualsReleaseByHand(t *testing.T) {
 	block, _, ok := strings.Cut(block, "// The block's end.\n")
 	if !ok || !strings.Contains(flat(readDoc(t, "docs/manual.md")), flat(block)) {
 		t.Error("docs/manual.md does not hold the block as it is here")
+	}
+}
+
+// A nested call the person accepts is held to the rules in force when they
+// answer: one now denied does not run, and the tool that made it reads why.
+func TestANestedCallIsHeldToTheRulesOfNow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		now  func(*testing.T) agentpolicy.Policy
+		ran  []string
+	}{
+		{"unchanged", nil, []string{"danger"}},
+		{"still asked about", func(t *testing.T) agentpolicy.Policy {
+			return agentpolicy.Policy{Ask: policyRules(t, "danger"), Deny: policyRules(t, "safe"), Default: agentpolicy.Allow()}
+		}, []string{"danger"}},
+		{"denied", func(t *testing.T) agentpolicy.Policy { return denies(t, "danger") }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var w *waiting
+			asked := 0
+			var nested agenttool.Result
+			var nestedErr error
+			script := agenttool.New("script", "calls danger", func(ctx context.Context, _ struct{}) (string, error) {
+				nested, nestedErr = agentturn.Invoke(ctx, "danger", json.RawMessage(`{}`))
+				return "ran", nil
+			})
+			w = process(t, "k", []func(*openresponses.Emitter) error{callTurn("script", `{}`)},
+				agentkit.WithPolicy(asksDanger(t), nil), agentkit.WithTools(script),
+				agentkit.WithToolElicitor(agentpolicy.ByHuman, func(context.Context, agenttool.Elicitation) (agenttool.Answer, error) {
+					asked++
+					if tc.now != nil {
+						if err := w.kit.Engine().SetPolicy(t.Context(), tc.now(t), "a mode change"); err != nil {
+							t.Error(err)
+						}
+					}
+					return agenttool.Answer{Action: agenttool.ActionAccept, By: agentpolicy.ByHuman}, nil
+				}))
+			if end, err := w.ctl.Prompt(t.Context(), openresponses.UserText("go")); err != nil || end.Reason != agentturn.ReasonDone {
+				t.Fatalf("prompt: %v, %+v", err, end)
+			}
+			if got := w.ran.sorted(); asked != 1 || !slices.Equal(got, tc.ran) {
+				t.Errorf("asked %d times, ran %q, want %q (%+v, %v)", asked, got, tc.ran, nested, nestedErr)
+			}
+		})
 	}
 }

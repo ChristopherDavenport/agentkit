@@ -40,6 +40,7 @@ and no fold is recorded.
 | `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithMemoryServer`, `WithMemoryFilter`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` or over a [memory server](#a-store-an-mcp-server-holds-withmemoryserver) — see below |
 | `BeforeModelCall` | `WithMemory`, `WithMemoryServer`, `WithMemoryFilter`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
 | `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithMemoryServer`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
+| `BeforeRelease` | `WithPolicy`, `WithEngine` | a function that returns `engine.Release(ctx, end, answers...)` under the call's grant scope, `agentpolicy.ContextWithGrantScope(ctx, kit.GrantScope(ctx))`, which answers the calls held beside an asked one and refuses what the rules now deny. For a Resume, a front's, a child agent's or the host's own, the context also names `end.RunID`, an approved call the engine does not remember goes through `engine.Reopen` first, and `settled` is `engine.Resumed`. For a call accepted when asked in its run, `agentturn.RunIDFromContext(ctx)` being `end.RunID`, there is no `settled`. The answers of a `Control.Resume` are returned as given, since it has done all that |
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
@@ -2295,7 +2296,8 @@ Eleven things, all outside `agentturn.Config`:
   it cuts in `o` (an `agentkit.SessionOutputs`, a struct of exported
   fields, keeps it in the session of the recorder on the call's
   context); that is its `RunContext`. By hand,
-  `ContextWithQuestions` alone routes them, with no `Control` to name. `Resume` is `engine.Release` with
+  `ContextWithQuestions` alone routes them, with no `Control` to name. `Resume` is
+  what the config's `BeforeRelease` does for a Resume by hand: `engine.Release` with
   an end of the agent's pending calls, under the run that left them
   pending (the session's last run end for an agent seeded with them,
   which is the `RunID` its `State` gives), then `agent.Resume`, then
@@ -2397,9 +2399,7 @@ Eleven things, all outside `agentturn.Config`:
   	end.Pending = now
   	return agent.SetPending(now) // what to ask the person now
   })
-  answers, _ = kit.Engine().Release(scoped, end, answers...)
-  next, _ := agent.Resume(run(ctx), answers...)
-  kit.Engine().Resumed(run(ctx), end, answers, next)
+  _, _ = agent.Resume(run(ctx), answers...) // BeforeRelease releases and settles
   ```
 
 None of them changes a field of the config, so none can make the manual

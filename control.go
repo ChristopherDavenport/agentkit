@@ -8,7 +8,6 @@ import (
 	"sync/atomic"
 
 	"github.com/ChristopherDavenport/agentmemory"
-	"github.com/ChristopherDavenport/agentpolicy"
 	"github.com/ChristopherDavenport/agentsession"
 	"github.com/ChristopherDavenport/agenttool"
 	"github.com/ChristopherDavenport/agentturn"
@@ -335,7 +334,7 @@ const (
 // person: the engine's refusal, or for a call it would release that the
 // prompt went past it.
 func (c *Control) passOver(ctx context.Context, end *agentturn.RunEnd) ([]agentturn.Answer, error) {
-	ctx = c.deciding(ctx, end.RunID)
+	ctx = c.kit.deciding(ctx, end.RunID)
 	end.Pending = c.kit.withTools(ctx, end.Pending)
 	answers, err := c.kit.Engine().Release(ctx, end)
 	if err != nil {
@@ -409,7 +408,7 @@ func (c *Control) reread(ctx context.Context) (bool, error) {
 	}
 	defer c.reading.Store(false)
 	run := c.pendingRun(st)
-	now, err := c.kit.reopen(c.deciding(c.RunContext(ctx), run), run, st.Pending)
+	now, err := c.kit.reopen(c.kit.deciding(c.RunContext(ctx), run), run, st.Pending)
 	if err != nil {
 		return true, err
 	}
@@ -443,12 +442,6 @@ func waitsAlike(a, b agentturn.PendingCall) bool {
 // pendingEnd is st's pending calls as the end of the run they wait under.
 func (c *Control) pendingEnd(st agentturn.State) *agentturn.RunEnd {
 	return &agentturn.RunEnd{RunID: c.pendingRun(st), Reason: agentturn.ReasonInputRequired, Pending: st.Pending}
-}
-
-// deciding is ctx, a run context, as the engine decided the calls of run
-// under it: in the conversation's grant scope, with the tools of that run.
-func (c *Control) deciding(ctx context.Context, run string) context.Context {
-	return agentturn.ContextWithRunID(agentpolicy.ContextWithGrantScope(ctx, c.kit.GrantScope(ctx)), run)
 }
 
 // pendingRun is the run the calls pending in st wait under in the
@@ -495,25 +488,11 @@ func (c *Control) Resume(ctx context.Context, answers ...agentturn.Answer) (*age
 		return nil, err
 	}
 	end := c.pendingEnd(st)
-	dctx := c.deciding(ctx, end.RunID)
-	end.Pending = c.kit.withTools(dctx, end.Pending)
-	// An approved call the engine does not remember, its tool not there when
-	// the session was resumed, is read first, so that it runs with the
-	// arguments this process decides on and not the ones on the record.
-	unread := &agentturn.RunEnd{RunID: end.RunID, Reason: end.Reason}
-	for _, p := range end.Pending {
-		if _, known := eng.Deferred(end.RunID, callIDOf(p)); !known && slices.ContainsFunc(answers, func(a agentturn.Answer) bool { return a.CallID == callIDOf(p) && a.Output == nil }) {
-			unread.Pending = append(unread.Pending, p)
-		}
-	}
-	if _, err := eng.Reopen(dctx, unread); err != nil {
-		return nil, err
-	}
-	answers, err := eng.Release(dctx, end, answers...)
+	answers, err := c.kit.release(ctx, end, answers)
 	if err != nil {
 		return nil, err
 	}
-	next, err := c.agent.Resume(ctx, answers...)
+	next, err := c.agent.Resume(context.WithValue(ctx, releasedKey{}, new(atomic.Bool)), answers...)
 	eng.Resumed(ctx, end, answers, next)
 	return next, err
 }

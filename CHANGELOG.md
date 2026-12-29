@@ -31,6 +31,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `memory_patch`, and an agent whose only scopes to write are archives has no
   `memory_save`.
 - Needs agentmemory's release with `WithArchive`, `Undo` and `WithBatch`.
+- Security: a call accepted when asked is held to the rules in force when the
+  answer comes, whoever resumes. `Control.Resume` did so already; now a nested
+  call, a child agent's and one an A2A caller approves are refused too when the
+  rules changed meanwhile and deny them. The kit sets the new
+  `Config.BeforeRelease` of agentturn when it has an engine: `Engine.Release`
+  before the calls run, the held ones answered with it, and `Engine.Resumed`
+  after, so the verdict on a held call of a child or a served agent, which was
+  never reported, reaches the observer and the record.
+- **Breaking.** A host that calls `agent.Resume` itself no longer calls
+  `Engine.Release` before it and `Engine.Resumed` after: the config does both,
+  and a second `Resumed` would report the released calls again. Such a host
+  drops both calls in the change that takes this version, never before: under
+  the version before it nothing else releases a held call. One that uses
+  `Control.Resume` changes nothing.
+- Dependencies: agentturn, agentturn/session, agentturn/front/a2a and
+  agentturn/tools/a2a with `Config.BeforeRelease`, up from v0.0.68.
 
 ## v0.0.36 - 2026-12-29
 

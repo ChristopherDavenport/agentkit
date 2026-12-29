@@ -142,6 +142,7 @@ contest was silent, and the kit is where they get called, in one order:
 |---|---|
 | `BeforeModelCall` | memory re-render, then the guards over each part and over the whole request, then the product's |
 | `BeforeToolCall` | the policy engine, under the grant scope of the call's conversation, with the scope's refusal of a call only an ended grant allowed and then the product's hooks folded into it (`agentpolicy.WithHooks`) |
+| `BeforeRelease` | the policy engine, which releases the calls held beside an asked one, and refuses a call that was approved and that the rules now deny |
 | `OutputGuard` | the guards, then the product's |
 | `ShouldStopAfterTurn` | the policy's, then the product's |
 | `BeforeTurn` | the skill grants' revoke at each new user message under `WithSkillGrantScope`, then the product's |
@@ -429,7 +430,7 @@ a2a.
 |---|---|
 | `openresponses` | v0.0.28 |
 | `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.52 |
-| `agentturn`, `agentturn/session` | v0.0.68 |
+| `agentturn`, `agentturn/session` | v0.0.69-0.20261229083918-b32d1624c239 |
 | `agentsession` | v0.0.50 |
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.15 |

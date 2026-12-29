@@ -184,6 +184,7 @@ func TestEveryFieldTheKitSetsIsDocumented(t *testing.T) {
 		"BeforeTurn":          cfg.BeforeTurn != nil,
 		"BeforeModelCall":     cfg.BeforeModelCall != nil,
 		"BeforeToolCall":      cfg.BeforeToolCall != nil,
+		"BeforeRelease":       cfg.BeforeRelease != nil,
 		"AfterToolCall":       cfg.AfterToolCall != nil,
 		"OutputGuard":         cfg.OutputGuard != nil,
 		"ShouldStopAfterTurn": cfg.ShouldStopAfterTurn != nil,

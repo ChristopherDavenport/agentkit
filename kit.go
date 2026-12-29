@@ -1957,6 +1957,12 @@ func (k *Kit) buildHooks(s *settings) {
 	}
 	k.cfg.BeforeToolCall = chain1(tool, agentturn.ChainBeforeToolCall)
 
+	// BeforeRelease: a call that waited on an answer is held to the rules in
+	// force when the answer comes.
+	if k.engine != nil {
+		k.cfg.BeforeRelease = k.beforeRelease
+	}
+
 	// OutputGuard: the guards, then the product's own.
 	var out []func(context.Context, agentturn.OutputInfo) (*openresponses.Message, error)
 	if len(s.guards) > 0 {
@@ -4604,6 +4610,57 @@ func (k *Kit) reopen(ctx context.Context, run string, pending []agentturn.Pendin
 		now[i].Tool = pending[i].Tool
 	}
 	return now, nil
+}
+
+// releasedKey carries, on the context of a Resume whose answers
+// [Control.Resume] has released, the mark beforeRelease takes for it: a child
+// agent the resumed run starts has the context too, and is released itself.
+type releasedKey struct{}
+
+// beforeRelease is the Config.BeforeRelease of a kit with an engine. For a
+// Resume that is not the Control's, a front's or a child agent's say, it is
+// both phases of the release, the held calls answered and what ran settled
+// with the engine. For a call accepted when asked in its own run it is the
+// first alone, since the run goes on.
+func (k *Kit) beforeRelease(ctx context.Context, end *agentturn.RunEnd, answers []agentturn.Answer) ([]agentturn.Answer, func(*agentturn.RunEnd), error) {
+	if end.RunID != "" && agentturn.RunIDFromContext(ctx) == end.RunID {
+		answers, err := k.engine.Release(agentpolicy.ContextWithGrantScope(ctx, k.GrantScope(ctx)), end, answers...)
+		return answers, nil, err
+	}
+	if released, ok := ctx.Value(releasedKey{}).(*atomic.Bool); ok && released.CompareAndSwap(false, true) {
+		return answers, nil, nil
+	}
+	answers, err := k.release(ctx, end, answers)
+	if err != nil {
+		return nil, nil, err
+	}
+	return answers, func(next *agentturn.RunEnd) { k.engine.Resumed(ctx, end, answers, next) }, nil
+}
+
+// release puts answers to the pending calls of end through the engine, on ctx
+// as the engine decided those calls under it, and gives end their tools.
+func (k *Kit) release(ctx context.Context, end *agentturn.RunEnd, answers []agentturn.Answer) ([]agentturn.Answer, error) {
+	ctx = k.deciding(ctx, end.RunID)
+	end.Pending = k.withTools(ctx, end.Pending)
+	// An approved call the engine does not remember, its tool not there when
+	// the session was resumed, is read first, so that it runs with the
+	// arguments this process decides on and not the ones on the record.
+	unread := &agentturn.RunEnd{RunID: end.RunID, Reason: end.Reason}
+	for _, p := range end.Pending {
+		if _, known := k.engine.Deferred(end.RunID, callIDOf(p)); !known && slices.ContainsFunc(answers, func(a agentturn.Answer) bool { return a.CallID == callIDOf(p) && a.Output == nil }) {
+			unread.Pending = append(unread.Pending, p)
+		}
+	}
+	if _, err := k.engine.Reopen(ctx, unread); err != nil {
+		return nil, err
+	}
+	return k.engine.Release(ctx, end, answers...)
+}
+
+// deciding is ctx, a run context, as the engine decided the calls of run
+// under it: in the conversation's grant scope, with the tools of that run.
+func (k *Kit) deciding(ctx context.Context, run string) context.Context {
+	return agentturn.ContextWithRunID(agentpolicy.ContextWithGrantScope(ctx, k.GrantScope(ctx)), run)
 }
 
 // withTools is pending with the tool of each call that names none, one

@@ -493,3 +493,80 @@ func TestAForkIsOfferedMemoryReadAsItsParentWas(t *testing.T) {
 	}
 	sameBeginning(t, parent, fork)
 }
+
+// A fork's call the policy holds beside one the person is asked about is
+// answered by the kit's own BeforeRelease, once the person has answered, under
+// the rules of then, and its verdict is reported once.
+func TestAHeldCallInAForkIsReleasedWithTheAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		deny bool
+		ran  []string
+	}{
+		{"unchanged", false, []string{"lookup", "safe"}},
+		{"the held one denied since", true, []string{"lookup"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var ran []string
+			tool := func(name string) agenttool.Tool {
+				return agenttool.New(name, name, func(context.Context, struct{}) (string, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					ran = append(ran, name)
+					return name + " ran", nil
+				})
+			}
+			model := &scriptModel{turns: []func(*openresponses.Emitter) error{
+				callTurn("fork", `{"input":"branch"}`),
+				bothCalls(callTurnID("call-s", "safe", `{}`), callTurnID("call-l", "lookup", `{}`)),
+			}}
+			rules := agentpolicy.Policy{Default: agentpolicy.Ask(), Allow: policyRules(t, "fork safe")}
+			reported := map[string]int{}
+			var kit *agentkit.Kit
+			kit, err := agentkit.New(t.Context(), agentkit.WithModel(model, "m"),
+				agentkit.WithTools(tool("lookup"), tool("safe")),
+				agentkit.WithPolicy(rules, nil),
+				agentkit.WithSession(agentsession.NewMemoryStore(), agentsession.Header{CWD: t.TempDir()}),
+				agentkit.WithVerdictObserver(func(_ context.Context, v agentpolicy.Verdict) {
+					mu.Lock()
+					defer mu.Unlock()
+					if v.CallID == "call-s" && v.Action != agentturn.Defer {
+						reported[v.CallID]++
+					}
+				}),
+				agentkit.WithToolElicitor(agentpolicy.ByHuman, func(context.Context, agenttool.Elicitation) (agenttool.Answer, error) {
+					if tc.deny {
+						now := rules
+						now.Deny = policyRules(t, "safe")
+						if err := kit.Engine().SetPolicy(t.Context(), now, "a mode change"); err != nil {
+							t.Error(err)
+						}
+					}
+					return agenttool.Answer{Action: agenttool.ActionAccept}, nil
+				}),
+				agentkit.WithForkAgent("fork", "Continue on a branch.", forkInput, agentkit.ChildAgentOptions(childagent.WithAskParent())))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer kit.Close()
+			agent := agentturn.New(kit.Config())
+			defer kit.Attach(agent)()
+			ctl, err := kit.Control(agent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end, err := ctl.Prompt(t.Context(), openresponses.UserText("go"))
+			if err != nil || end.Reason != agentturn.ReasonDone {
+				t.Fatalf("prompt: %v, %+v", err, end)
+			}
+			slices.Sort(ran)
+			if !slices.Equal(ran, tc.ran) {
+				t.Errorf("ran %q, want %q; the parent read %s", ran, tc.ran, asJSON(t, end.Items))
+			}
+			if reported["call-s"] != 1 {
+				t.Errorf("the held call's verdict was reported %d times, want once", reported["call-s"])
+			}
+		})
+	}
+}
