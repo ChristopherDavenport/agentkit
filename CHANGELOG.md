@@ -3,6 +3,12 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- Dependencies: agentturn and agentturn/session v0.0.67, up from v0.0.66,
+  whose `Agent.CloseTasks` records how a task ended as the session closed,
+  and queues its result for the resumed session.
+
 ## v0.0.35 - 2026-12-29
 
 ### Added

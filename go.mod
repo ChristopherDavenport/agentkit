@@ -12,8 +12,8 @@ require (
 	github.com/ChristopherDavenport/agenttool v0.0.51
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.51
 	github.com/ChristopherDavenport/agenttool/mcpserver v0.0.51
-	github.com/ChristopherDavenport/agentturn v0.0.66
-	github.com/ChristopherDavenport/agentturn/session v0.0.66
+	github.com/ChristopherDavenport/agentturn v0.0.67
+	github.com/ChristopherDavenport/agentturn/session v0.0.67
 	github.com/ChristopherDavenport/openresponses v0.0.27
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
