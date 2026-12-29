@@ -3,7 +3,7 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## v0.0.36 - 2026-12-29
 
 - **Breaking.** The module requires Go 1.26 (was 1.25), as openresponses
   does from v0.0.28. A module that requires this one has to declare Go 1.26
