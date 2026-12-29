@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it was when the host was asked about them, and `Undo`. When it runs and what
   it may write unasked are the host's. It runs for no conversation the filter
   keeps the memory from.
+- `Control.TakeUp(ctx)`, for a host that resumes a session: once, before the
+  first prompt, it settles what the process before left open. An open task goes
+  back to its tool and goes on, or ends as lost; watched sources and other
+  background work, on the path and off it, get their ended record. It returns
+  the answers for the calls the stop cut off, which run nothing until they are
+  given to `Control.Resume`. The host must hold the session alone, and watches
+  its sources after it. A host did this by hand with
+  `agentturn/session`'s `OpenTasks`, `EndLostSources`, `EndOffPath` and
+  `ReplayAnswers`, in an order of its own. Experimental, as tasks are.
 
 ### Changed
 
@@ -47,17 +56,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `Control.Resume` changes nothing.
 - Dependencies: agentturn, agentturn/session, agentturn/front/a2a and
   agentturn/tools/a2a with `Config.BeforeRelease`, up from v0.0.68.
-### Added
-
-- `Control.TakeUp(ctx)`, for a host that resumes a session: once, before the
-  first prompt, it settles what the process before left open. An open task goes
-  back to its tool and goes on, or ends as lost; watched sources and other
-  background work, on the path and off it, get their ended record. It returns
-  the answers for the calls the stop cut off, which run nothing until they are
-  given to `Control.Resume`. The host must hold the session alone, and watches
-  its sources after it. A host did this by hand with
-  `agentturn/session`'s `OpenTasks`, `EndLostSources`, `EndOffPath` and
-  `ReplayAnswers`, in an order of its own. Experimental, as tasks are.
 
 ## v0.0.36 - 2026-12-29
 

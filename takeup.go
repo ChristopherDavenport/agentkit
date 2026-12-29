@@ -45,10 +45,12 @@ var errTookUp = errors.New("agentkit: take up: done already")
 // them and open that prompt with an output of its own for each call, without
 // which [Control.Prompt] refuses it.
 //
-// The record is read first. When that fails nothing was changed, and TakeUp may
-// be called again. After it each step is tried though another failed, the error
-// joins what did, and a second call is refused, since what is open then is this
-// process's. So is a call while the agent has a task running, and one with a run
+// The open tasks are read first. When that fails nothing was changed, and TakeUp
+// may be called again. After it each step is tried though another failed, the
+// error joins what did, and a second call is refused, since what is open then is
+// this process's. Answers that could not be read, a fork's origin being away, are
+// such a failure: there are none, and [session.ReplayAnswers] may be asked again.
+// A call while the agent has a task running is refused too, and one with a run
 // going returns [agentturn.ErrRunning]. A kit without a session of its own has
 // nothing to take up.
 //
@@ -73,11 +75,8 @@ func (c *Control) TakeUp(ctx context.Context) ([]agentturn.Answer, error) {
 	ctx = agenttool.ContextWithRecorder(c.RunContext(ctx), rec.RecordFunc())
 	opts := rec.ReadOptions()
 
-	// The answers are read first, from the record as the stop left it.
-	answers, err := session.ReplayAnswers(ctx, sess, c.agent.Config().ResolveTools(ctx), opts...)
-	if err != nil {
-		return nil, fmt.Errorf("agentkit: take up: read the calls cut off: %w", err)
-	}
+	// All is read before anything is changed, from the record as the stop left it.
+	answers, unread := session.ReplayAnswers(ctx, sess, c.agent.Config().ResolveTools(ctx), opts...)
 	tasks, err := session.OpenTasks(sess, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("agentkit: take up: read the open tasks: %w", err)
@@ -93,6 +92,7 @@ func (c *Control) TakeUp(ctx context.Context) ([]agentturn.Answer, error) {
 			errs = append(errs, fmt.Errorf("agentkit: take up: %s: %w", what, err))
 		}
 	}
+	try("read the calls cut off", unread)
 	for _, t := range tasks {
 		try("the task "+t.Started.ID, c.agent.ResumeTaskNamed(ctx, t.CallID, t.Tool, t.Started))
 	}

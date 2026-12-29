@@ -199,9 +199,9 @@ func TestTakeUpGoesOnPastAFailure(t *testing.T) {
 	eventually(t, "the rest's end", func() bool { return slices.Equal(l.open(t), []string{"call-remote task", "source source"}) })
 }
 
-// A record that cannot be read leaves everything as it was, to be tried again.
-// The one read that may fail is that of the session a fork was made from.
-func TestTakeUpAgainAfterAFailedRead(t *testing.T) {
+// The calls cut off may not be readable, as when the session a fork was made from
+// is away. What it left going is taken up all the same.
+func TestTakeUpWhenTheAnswersCannotBeRead(t *testing.T) {
 	l := newLeftOpen(t)
 	var at string
 	for _, e := range openSession(t, l.store, l.id).Entries() {
@@ -218,19 +218,11 @@ func TestTakeUpAgainAfterAFailedRead(t *testing.T) {
 	l.id = fork.ID()
 	store := &unreadStore{Store: l.store}
 	_, ctl, _ := l.kit(t, agentkit.WithResumedSession(store, l.id))
-	before := l.open(t)
 
 	store.away.Store(true)
-	if _, err := ctl.TakeUp(t.Context()); err == nil || !strings.Contains(err.Error(), "store away") {
-		t.Fatalf("err = %v, want the read's", err)
-	}
-	if got := l.open(t); !slices.Equal(got, before) {
-		t.Errorf("open after the failed read: %q, want %q", got, before)
-	}
-
-	store.away.Store(false)
-	if _, err := ctl.TakeUp(t.Context()); err != nil {
-		t.Fatalf("the second try: %v", err)
+	answers, err := ctl.TakeUp(t.Context())
+	if answers != nil || err == nil || !strings.Contains(err.Error(), "read the calls cut off") {
+		t.Errorf("answers %v, err %v, want the read's error alone", answers, err)
 	}
 	eventually(t, "the lost work's end", func() bool { return slices.Equal(l.open(t), []string{"call-remote task"}) })
 }
