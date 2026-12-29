@@ -289,14 +289,14 @@ func TestWatchMCPEventsKeepsWatchersApart(t *testing.T) {
 	}
 }
 
-// countedCursors counts the loads.
+// countedCursors counts the loads that are over.
 type countedCursors struct {
 	agentturn.CursorStore
 	loads atomic.Int32
 }
 
 func (c *countedCursors) Load(ctx context.Context, id string) (string, error) {
-	c.loads.Add(1)
+	defer c.loads.Add(1)
 	return c.CursorStore.Load(ctx, id)
 }
 
