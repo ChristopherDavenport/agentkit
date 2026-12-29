@@ -3,8 +3,8 @@ module github.com/ChristopherDavenport/agentkit
 go 1.26.0
 
 require (
-	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229075503-2fad8d6ac4ce
-	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229075503-2fad8d6ac4ce
+	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229081906-16eb17249a5b
+	github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229081906-16eb17249a5b
 	github.com/ChristopherDavenport/agentpolicy v0.0.25
 	github.com/ChristopherDavenport/agentsession v0.0.50
 	github.com/ChristopherDavenport/agentskill v0.0.15
