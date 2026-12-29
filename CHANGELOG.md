@@ -3,6 +3,20 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Breaking.** The module requires Go 1.26 (was 1.25), as openresponses
+  does from v0.0.28. A module that requires this one has to declare Go 1.26
+  too.
+- Dependencies: agentmemory and agentmemory/server v0.0.17, up from v0.0.16;
+  agentpolicy v0.0.25, up from v0.0.24; agentsession v0.0.50, up from
+  v0.0.49; agentskill v0.0.15, up from v0.0.14; agenttool,
+  agenttool/mcpclient and agenttool/mcpserver v0.0.52, up from v0.0.51;
+  agentturn, agentturn/front/a2a, agentturn/session and agentturn/tools/a2a
+  v0.0.68, up from v0.0.66; openresponses v0.0.28, up from v0.0.27. From
+  agentturn v0.0.67, `Agent.CloseTasks` records how a task ended as the
+  session closed, and queues its result for the resumed session.
+
 ## v0.0.35 - 2026-12-29
 
 ### Added

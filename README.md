@@ -421,14 +421,14 @@ a2a.
 
 | library | version |
 |---|---|
-| `openresponses` | v0.0.27 |
-| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.51 |
-| `agentturn`, `agentturn/session` | v0.0.66 |
-| `agentsession` | v0.0.49 |
+| `openresponses` | v0.0.28 |
+| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.52 |
+| `agentturn`, `agentturn/session` | v0.0.68 |
+| `agentsession` | v0.0.50 |
 | `agentsmd` | v0.0.6 |
-| `agentskill` | v0.0.14 |
-| `agentmemory`, `agentmemory/server` | v0.0.16 |
-| `agentpolicy` | v0.0.24 |
+| `agentskill` | v0.0.15 |
+| `agentmemory`, `agentmemory/server` | v0.0.17 |
+| `agentpolicy` | v0.0.25 |
 
 Every sibling is required at a released version with no `replace`, and
 `make no-replace` enforces it: the kit is the module that proves the

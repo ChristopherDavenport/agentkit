@@ -23,7 +23,7 @@ be writable with exported calls alone.
 ## Module
 
 - Module path: `github.com/ChristopherDavenport/agentkit`.
-- Go 1.25 is the floor. The package name is `agentkit`.
+- Go 1.26 is the floor. The package name is `agentkit`.
 - One module, no nested ones. Every other library in the workspace
   keeps its dependencies out through nested modules; this one has
   nothing to keep out, because importing every sibling is the point.
