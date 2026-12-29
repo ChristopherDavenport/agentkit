@@ -2335,7 +2335,13 @@ Eleven things, all outside `agentturn.Config`:
   context above. Under `WithQuestionEvents`, an
   agent whose config has no `ToolElicitor` is given the kit's with
   `agent.SetConfig`. It hands the agent what a resumed session owes,
-  `rec.Requeue(ctx, agent)`. `ContinueFrom` is
+  `rec.Requeue(ctx, agent)`. `TakeUp` is `session.ReplayAnswers` with the
+  agent's tools, whose answers it returns; then, under the run context with
+  `rec.RecordFunc()` on it (`agenttool.ContextWithRecorder`),
+  `agent.ResumeTaskNamed` for each of `session.OpenTasks`,
+  `session.EndLostSources`, `agenttool.BackgroundEnd` for each other
+  `agenttool.Background` record on the path that is started and not ended, and
+  `rec.EndOffPath`. `ContinueFrom` is
   `kit.RevokeSkillGrants`, whose error fails the move, then
   `session.MoveTo(ctx, agent, rec, entryID)`, which rebases the record
   and sets the agent's transcript, reasoning models, person messages,

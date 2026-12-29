@@ -258,6 +258,21 @@ call it finds denied stays refused even when the rules change back, so do
 not call it for a mode a person enters and leaves. Without it a question
 may be out of date, but a denied call is refused all the same.
 
+What the process before left going is taken up with one call, once, before
+the first prompt:
+
+```go
+answers, err := control.TakeUp(ctx)
+```
+
+An open task goes back to its tool, and goes on or ends as lost; the
+sources watched and any other background work end on the record. `answers`
+are for the calls the stop cut off, to run again where the tool says that
+is safe. They run nothing until the host gives them to `Control.Resume`,
+beside its own for the calls that wait on a person. Connect the MCP servers
+first, since a tool that is not there loses its tasks, and watch sources
+again after it. The host must hold the session alone.
+
 A front that asks a person about a held call says so when it answers,
 or the record cannot tell the approval from one a script gave. The
 release is in two phases: `Release` changes nothing, and `Resumed`,

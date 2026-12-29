@@ -56,6 +56,8 @@ type Control struct {
 	seedRun string
 	// reading is set while the waiting calls are read again.
 	reading atomic.Bool
+	// tookUp is set once TakeUp has read the record and begins to change it.
+	tookUp atomic.Bool
 }
 
 var _ agentturn.Control = (*Control)(nil)
