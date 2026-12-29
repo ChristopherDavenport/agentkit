@@ -60,7 +60,7 @@ and not what `make no-replace` forbids.
 
 ## Development
 
-Go 1.25 or later is required. The full local check is:
+Go 1.26 or later is required. The full local check is:
 
 ```sh
 make check        # fmt, tidy, vet, deps, direct, no-replace,
