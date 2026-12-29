@@ -4623,12 +4623,13 @@ type releasedKey struct{}
 // with the engine. For a call accepted when asked in its own run it is the
 // first alone, since the run goes on.
 func (k *Kit) beforeRelease(ctx context.Context, end *agentturn.RunEnd, answers []agentturn.Answer) ([]agentturn.Answer, func(*agentturn.RunEnd), error) {
+	// First, since a Resume's context may carry the ID of the run it resumes.
+	if released, ok := ctx.Value(releasedKey{}).(*atomic.Bool); ok && released.CompareAndSwap(false, true) {
+		return answers, nil, nil
+	}
 	if end.RunID != "" && agentturn.RunIDFromContext(ctx) == end.RunID {
 		answers, err := k.engine.Release(agentpolicy.ContextWithGrantScope(ctx, k.GrantScope(ctx)), end, answers...)
 		return answers, nil, err
-	}
-	if released, ok := ctx.Value(releasedKey{}).(*atomic.Bool); ok && released.CompareAndSwap(false, true) {
-		return answers, nil, nil
 	}
 	answers, err := k.release(ctx, end, answers)
 	if err != nil {
