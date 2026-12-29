@@ -50,6 +50,8 @@ type source struct {
 	// live supplies the set per turn, for a source whose list changes,
 	// such as a remote MCP server.
 	live func(context.Context) []agenttool.Tool
+	// when says whether the source offers on a context; nil is always.
+	when func(context.Context) bool
 	// own is the kit's wrapper for this source's tools, applied after
 	// the product's; nil for none. The skill grant is the one there is.
 	own func(agenttool.Tool) agenttool.Tool
@@ -204,6 +206,9 @@ func (ts *toolSet) resolveSources(ctx context.Context, sources []source) ([]agen
 	from := map[string]string{}
 	for i := range sources {
 		s := &sources[i]
+		if s.when != nil && !s.when(ctx) {
+			continue
+		}
 		raw, wrapped := s.tools, s.wrapped
 		if s.live != nil {
 			raw, wrapped = s.live(ctx), nil

@@ -21,7 +21,7 @@ require (
 )
 
 require (
-	github.com/ChristopherDavenport/agentmemory v0.0.17 // indirect
+	github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229075503-2fad8d6ac4ce // indirect
 	github.com/ChristopherDavenport/agentpolicy v0.0.25 // indirect
 	github.com/ChristopherDavenport/agentskill v0.0.15 // indirect
 	github.com/ChristopherDavenport/agentsmd v0.0.6 // indirect

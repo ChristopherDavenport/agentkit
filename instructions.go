@@ -440,11 +440,11 @@ func memoryPart(ctx context.Context, s *settings, limit int64) (group []Part, ma
 }
 
 // memoryUsage is [agentmemory.Usage] for the tools the scopes have. That
-// paragraph tells the model to write, so with scopes to read alone it is
-// one of the kit's.
+// paragraph tells the model to save, so with no scope but an archive to write
+// it is one of the kit's.
 func (s *settings) memoryUsage() string {
 	usage := agentmemory.Usage(s.memToolOptions()...)
-	if len(s.writableScopes()) > 0 {
+	if len(s.writableScopes()) > len(s.archiveScopes()) {
 		return usage
 	}
 	find := agentmemory.SearchTool
@@ -664,6 +664,14 @@ func withoutMemoryRead(tools openresponses.Tools) openresponses.Tools {
 		return tools
 	}
 	return slices.DeleteFunc(slices.Clone(tools), isMemoryRead)
+}
+
+// withoutMemory returns tools without agentmemory's.
+func withoutMemory(tools openresponses.Tools) openresponses.Tools {
+	return slices.DeleteFunc(slices.Clone(tools), func(t openresponses.Tool) bool {
+		f, ok := t.(*openresponses.FunctionTool)
+		return isMemoryRead(t) || isMemoryWrite(t) || ok && f.Name == agentmemory.SearchTool
+	})
 }
 
 func isMemoryRead(t openresponses.Tool) bool {

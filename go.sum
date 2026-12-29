@@ -1,7 +1,7 @@
-github.com/ChristopherDavenport/agentmemory v0.0.17 h1:b4Yu8QBm8eHPpl9Z9LFjUUD5VkSkBrdQ/LNbqieIaE8=
-github.com/ChristopherDavenport/agentmemory v0.0.17/go.mod h1:GjU9dYZE0mBpgOQJttNWpbQSqlkBozVDJwAzFcMhblw=
-github.com/ChristopherDavenport/agentmemory/server v0.0.17 h1:xsliSOMJ2/p2vsj89bP0Hi8BKeaL+lNQlYOgkOj4o0g=
-github.com/ChristopherDavenport/agentmemory/server v0.0.17/go.mod h1:RtifODU5jl2Q+weRbAlZvtV8wGN38IkzQvi87KUMcZc=
+github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229075503-2fad8d6ac4ce h1:Vy2q36B/hRuC+IzVBIzLHIR9O+hosPlMX7+qBVEgFj8=
+github.com/ChristopherDavenport/agentmemory v0.0.18-0.20261229075503-2fad8d6ac4ce/go.mod h1:GjU9dYZE0mBpgOQJttNWpbQSqlkBozVDJwAzFcMhblw=
+github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229075503-2fad8d6ac4ce h1:kTesM92WLYff+Sl8jvsU3ojJBq6QUkgY1U/msFR3Gh0=
+github.com/ChristopherDavenport/agentmemory/server v0.0.18-0.20261229075503-2fad8d6ac4ce/go.mod h1:RtifODU5jl2Q+weRbAlZvtV8wGN38IkzQvi87KUMcZc=
 github.com/ChristopherDavenport/agentpolicy v0.0.25 h1:gZZCRVOESu6ns2/qbtqjimbuk2sVZ5nAXEllz9L/ucw=
 github.com/ChristopherDavenport/agentpolicy v0.0.25/go.mod h1:IHvGoyfKgcgzDSP7lr1+pQw0eViwSj+jCqoCYsO15YE=
 github.com/ChristopherDavenport/agentsession v0.0.50 h1:/nVRcxNeivjoNelk+mcLhFYil4NJF4M0hasH0MYyKBI=

@@ -281,6 +281,12 @@ func (k *Kit) childInstructions(c *childComposition) func(context.Context, *open
 			if !ours && k.refilter != nil {
 				req.Instructions = k.refilter(ctx, req.Instructions)
 			}
+			if k.memory && k.HidesMemory(ctx) {
+				k.mu.Lock()
+				req.Instructions = c.withoutMemory(req.Instructions)
+				k.mu.Unlock()
+				k.trimMemoryTools(ctx, req, false)
+			}
 			return nil
 		}
 		if k.heldChild != nil {
@@ -311,11 +317,7 @@ func (k *Kit) childInstructions(c *childComposition) func(context.Context, *open
 		k.mu.Unlock()
 
 		req.Instructions = agentsession.JoinInstructions(parts)
-		if r.dropped {
-			req.Tools = withoutMemoryWrites(req.Tools)
-		} else if k.readOnDrop {
-			req.Tools = withoutMemoryRead(req.Tools)
-		}
+		k.trimMemoryTools(ctx, req, r.dropped)
 		return nil
 	}
 }
@@ -340,6 +342,17 @@ func (k *Kit) childOmitted(want map[string]bool, part, mcp, mem []Omission) []Om
 // returned, or its last request's. The caller holds the kit's mu.
 func (c *childComposition) knows(text string) bool {
 	return (c.last != nil && agentsession.JoinInstructions(c.last) == text) || c.first(text) != nil
+}
+
+// withoutMemory is text, instructions a product made of the composition's,
+// less each memory block the composition had. The caller holds the kit's mu.
+func (c *childComposition) withoutMemory(text string) string {
+	for _, parts := range append(slices.Clone(c.firsts), c.last) {
+		if block := agentsession.JoinInstructions(selectGroups(parts, map[string]bool{PartMemory: true})); block != "" {
+			text = strings.ReplaceAll(strings.ReplaceAll(text, Separator+block, ""), block, "")
+		}
+	}
+	return text
 }
 
 // first returns the parts of a config text the composition returned,

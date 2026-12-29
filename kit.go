@@ -168,6 +168,8 @@ type Kit struct {
 	// reads to decide whether to bridge its session ID to agentmemory's
 	// context key.
 	memory bool
+	// memKeep is WithMemoryFilter's, nil without; see HidesMemory.
+	memKeep func(context.Context) bool
 
 	// closed is read by the per-turn tool provider, which a config
 	// handed out before Close may still be called through.
@@ -512,7 +514,7 @@ func New(ctx context.Context, opts ...Option) (*Kit, error) {
 		s.verdicts = chainVerdicts(observe, s.verdicts)
 	}
 
-	k := &Kit{definition: s.definition, memory: s.memStore != nil, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
+	k := &Kit{definition: s.definition, memory: s.memStore != nil, memKeep: s.memKeep, writeTurn: make(chan struct{}, 1), refresh: s.refresh, now: s.clock}
 	if k.now == nil {
 		k.now = time.Now
 	}
@@ -825,7 +827,7 @@ func (k *Kit) assemble(ctx context.Context, s *settings) error {
 			avail -= int64(len(agentsession.JoinInstructions(group)))
 		}
 	}
-	if s.memStore != nil {
+	if s.memStore != nil && !k.HidesMemory(ctx) {
 		group, man, om, dropped, err := memoryPart(ctx, s, share(s.budget, avail))
 		if err != nil {
 			return err
@@ -1305,7 +1307,7 @@ func (k *Kit) buildTools(ctx context.Context, s *settings) error {
 		if err != nil {
 			return err
 		}
-		ts.sources = append(ts.sources, source{name: "WithMemory", tools: tools})
+		ts.sources = append(ts.sources, source{name: "WithMemory", tools: tools, when: s.memKeep})
 	}
 	if s.search {
 		ts.sources = append(ts.sources, source{
@@ -1508,10 +1510,47 @@ func (k *Kit) memoryTools(s *settings) ([]agenttool.Tool, error) {
 	}
 	for i, t := range tools {
 		if memoryWrites[t.Name()] {
-			tools[i] = k.writeAsRendered(t)
+			t = k.writeAsRendered(t)
 		}
+		if k.memKeep != nil {
+			// The union does not offer it where the memory is kept from the
+			// conversation; a list a product fixed still may.
+			inner := t
+			t = agenttool.Wrap(t, func(ctx context.Context, call agenttool.Call) (agenttool.Result, error) {
+				if k.HidesMemory(ctx) {
+					return agenttool.Result{}, fmt.Errorf("there is no %s in this conversation", inner.Name())
+				}
+				return inner.Execute(ctx, call)
+			})
+		}
+		tools[i] = t
 	}
 	return tools, nil
+}
+
+// HidesMemory reports whether [WithMemoryFilter] keeps the memory from the
+// conversation on ctx, for a host that reads or writes the memory for one
+// beside the kit.
+func (k *Kit) HidesMemory(ctx context.Context) bool {
+	// It calls the product, so never under mu.
+	return k.memKeep != nil && !k.memKeep(ctx)
+}
+
+// trimMemoryTools takes out of req the memory tools its instructions leave no
+// use for: all of them when they are kept from the conversation, those that
+// write when the budget dropped the block, dropped, and otherwise the
+// memory_read offered only then.
+func (k *Kit) trimMemoryTools(ctx context.Context, req *openresponses.Request, dropped bool) {
+	switch {
+	case k.memory && k.HidesMemory(ctx):
+		req.Tools = withoutMemory(req.Tools)
+	case dropped:
+		// No block and no word on the tools, so no tool that writes
+		// over what the block would have shown.
+		req.Tools = withoutMemoryWrites(req.Tools)
+	case k.readOnDrop:
+		req.Tools = withoutMemoryRead(req.Tools)
+	}
 }
 
 // buildMemoryTools is agentmemory's tools over the scopes the options
@@ -2358,8 +2397,9 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 		if k.mcpParts {
 			k.mcpOmitted = r.mcpOm
 		}
+		k.memOmitted = r.memOm
 		if r.memory {
-			k.manifest, k.memOmitted, k.memDropped = r.man, r.memOm, r.dropped
+			k.manifest, k.memDropped = r.man, r.dropped
 			if conv != "" {
 				k.convDropped.put(conv, r.dropped)
 			}
@@ -2370,13 +2410,7 @@ func (k *Kit) instructions(s *settings, guards guard.Chain) func(context.Context
 		req.Instructions = k.keepSent()
 		k.mu.Unlock()
 
-		if r.dropped {
-			// No block and no word on the tools, so no tool that writes
-			// over what the block would have shown.
-			req.Tools = withoutMemoryWrites(req.Tools)
-		} else if k.readOnDrop {
-			req.Tools = withoutMemoryRead(req.Tools)
-		}
+		k.trimMemoryTools(ctx, req, r.dropped)
 		return nil
 	}
 }
@@ -2437,8 +2471,9 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 	if k.mcpParts {
 		k.mcpOmitted = p.mcpOm
 	}
+	k.memOmitted = p.memOm
 	if memory {
-		k.manifest, k.memOmitted, k.memDropped = view, p.memOm, dropped
+		k.manifest, k.memDropped = view, dropped
 		if conv != "" {
 			k.convDropped.put(conv, dropped)
 		}
@@ -2455,11 +2490,7 @@ func (k *Kit) sendHeld(ctx context.Context, req *openresponses.Request, p *pinne
 	}
 
 	req.Instructions = text
-	if dropped {
-		req.Tools = withoutMemoryWrites(req.Tools)
-	} else if k.readOnDrop {
-		req.Tools = withoutMemoryRead(req.Tools)
-	}
+	k.trimMemoryTools(ctx, req, dropped)
 	return nil
 }
 
@@ -2496,6 +2527,14 @@ func (k *Kit) render(ctx context.Context, s *settings, guards guard.Chain, base,
 		return append(slices.Clone(own), selectGroups(base, want)...)
 	}
 	var r rendered
+	// The memory the kit's parts hold, when it is kept from this conversation:
+	// out of what is sent and of what bounds the rest, and back in base.
+	var hidden []Part
+	hides := s.memStore != nil && k.HidesMemory(ctx)
+	if hides {
+		hidden = selectGroups(base, map[string]bool{PartMemory: true})
+		base = withGroup(base, PartMemory, nil, k.order)
+	}
 	// The catalogue as WithSkillFilter leaves it for this request's
 	// context, first, so the memory block is bounded by what it leaves.
 	// base keeps the whole catalogue, which the next request filters
@@ -2538,7 +2577,7 @@ func (k *Kit) render(ctx context.Context, s *settings, guards guard.Chain, base,
 		g, r.mcpOm = mcpGroup(servers, k.mcpTrusted, k.offeredServers(ctx, servers), mcpShare(s.budget, carried()))
 		base = withGroup(base, PartMCP, g, k.order)
 	}
-	if s.memStore != nil && takes(PartMemory) {
+	if s.memStore != nil && !hides && takes(PartMemory) {
 		// The same render, the same bound and the same drop as the
 		// first one, so the block cannot grow past the budget
 		// between turns and cannot come back at its floor after the
@@ -2557,7 +2596,10 @@ func (k *Kit) render(ctx context.Context, s *settings, guards guard.Chain, base,
 	}
 	r.base, r.sent = base, carried()
 	if whole != nil {
-		r.base = withGroup(base, PartSkills, whole, k.order)
+		r.base = withGroup(r.base, PartSkills, whole, k.order)
+	}
+	if hides {
+		r.base = withGroup(r.base, PartMemory, hidden, k.order)
 	}
 	if len(guards.Guards) > 0 {
 		var err error

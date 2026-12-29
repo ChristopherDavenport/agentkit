@@ -104,6 +104,7 @@ type settings struct {
 	memArchiveRead []agentmemory.Scope
 	memRender      []agentmemory.RenderOption
 	memTools       []agentmemory.ToolOption
+	memKeep        func(context.Context) bool
 	// memFault is WithMemoryFault's function.
 	memFault func(error)
 
@@ -827,18 +828,45 @@ func WithMemoryReadScopes(scopes ...agentmemory.Scope) Option {
 
 // WithMemoryArchive adds scopes the memory tools write and search and
 // the block never renders: an archive, Letta's archival memory, whose
-// passages the model adds with memory_insert or memory_save and finds
+// passages the model adds with memory_insert and finds
 // with memory_search, and which never reaches a request's instructions
 // however many it holds. The usage paragraph names them as searchable
 // and not shown. memory_insert into them needs
-// WithMemoryTools(agentmemory.WithInsert(scopes...)). memory_save is
-// based on the block, which never shows an archived entry, so an
-// archive is added to with memory_insert rather than saved over. A scope
+// WithMemoryTools(agentmemory.WithInsert(scopes...)). memory_save would
+// replace an entry the model was not shown, so it does not take them,
+// [agentmemory.WithArchive]; memory_patch and memory_forget do. A scope
 // [WithMemory] or [WithMemoryReadScopes] names cannot be an archive too;
 // [New] fails. It has no effect without [WithMemory]. Several calls
 // accumulate.
 func WithMemoryArchive(scopes ...agentmemory.Scope) Option {
 	return func(s *settings) { s.memArchive = append(s.memArchive, scopes...) }
+}
+
+// WithMemoryFilter keeps the memory from each conversation keep returns false
+// for on its context, for a kit that serves its person and callers the person
+// remembers nothing for: such a conversation's requests hold no memory block
+// and no word on one, it is offered no memory tool and a call of one fails, no
+// [Kit.MemoryNote] is told to it, and no manifest is recorded in its session.
+// It holds however the conversation came by its instructions: a kit's own
+// run, a [Kit.ChildConfig] child's, one resumed and one forked off a
+// conversation that has the memory.
+//
+// keep is asked on the context of the request, the turn or the call, so the
+// product decides who is a caller, and with New's context and
+// context.Background for what no run made: [Kit.Tools] and the check for two
+// tools of one name. It has no effect without [WithMemory] or
+// [WithMemoryServer]. The last call holds.
+//
+// [Kit.Config]'s instructions hold the memory unless New's context is one keep
+// refuses, as they hold the whole catalogue under [WithSkillFilter], and a
+// session recorder writes them as a run's first configuration, before the
+// request that leaves the memory out; so it does those [Kit.ChildConfig]
+// composed. No search and no request reads a configuration back, but whoever
+// is given the record's entries does. A host that runs a caller's
+// conversation on its person's kit gives it a Config whose Instructions are
+// [Kit.Parts] without the memory's, or makes it a kit on its own context.
+func WithMemoryFilter(keep func(ctx context.Context) bool) Option {
+	return func(s *settings) { s.memKeep = keep }
 }
 
 // archiveScopes is the archive scopes, each once.
@@ -890,13 +918,17 @@ func (s *settings) readScopes() []agentmemory.Scope {
 
 // memToolOptions is the options the memory tools are built with and
 // [agentmemory.Usage] is given, after the kit's [agentmemory.WithRendered]:
-// the read scopes, the scopes the render shows as an index
+// the read scopes, the archives ([agentmemory.WithArchive]), the scopes the
+// render shows as an index
 // ([agentmemory.WithIndexScopesOf] of [WithMemoryRender]'s options),
 // and then the product's [WithMemoryTools].
 func (s *settings) memToolOptions() []agentmemory.ToolOption {
 	var opts []agentmemory.ToolOption
 	if read := s.readScopes(); len(read) > 0 && len(s.writableScopes()) > 0 {
 		opts = append(opts, agentmemory.WithReadScopes(read...))
+	}
+	if archive := s.archiveScopes(); len(archive) > 0 {
+		opts = append(opts, agentmemory.WithArchive(archive...))
 	}
 	opts = append(opts, agentmemory.WithIndexScopesOf(s.memRender...))
 	return append(opts, s.memTools...)

@@ -3,6 +3,35 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `WithMemoryFilter(keep)`: keeps the memory from the conversations `keep`
+  returns false for, asked on each request's, turn's and call's context, over a
+  store and over `WithMemoryServer`. Such a conversation has no memory block, no
+  memory tool, no memory note and no recorded manifest, also when it is
+  resumed or forked off one that had them, and its composed children neither.
+  A run on the person's `Kit.Config` still records its instructions, the memory
+  among them, as its first configuration; a kit made on a filtered context has
+  none. `Kit.HidesMemory(ctx)` says what the filter does.
+- Package `memorypass`: a background pass over a memory, `Pass.Run`, in a
+  subsession of the conversation, with a token cap, writes held to the entry as
+  it was when the host was asked about them, and `Undo`. When it runs and what
+  it may write unasked are the host's. It runs for no conversation the filter
+  keeps the memory from.
+
+### Changed
+
+- `SearchOwnSession` finds only what the model no longer has in context, the
+  messages a fold took out, and a hit says `earlier in this conversation` in
+  place of the session. It found what was in view too.
+- `memory_save` no longer takes a `WithMemoryArchive` scope: it replaced a
+  passage the model had not been shown. It is refused with words that name
+  `memory_patch`, and an agent whose only scopes to write are archives has no
+  `memory_save`.
+- Needs agentmemory's release with `WithArchive`, `Undo` and `WithBatch`.
+
 ## v0.0.36 - 2026-12-29
 
 - **Breaking.** The module requires Go 1.26 (was 1.25), as openresponses

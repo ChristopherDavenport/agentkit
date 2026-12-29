@@ -391,6 +391,12 @@ place of a store: the same block and tools over the scopes the host names,
 for an agent whose memory another process holds or several share. One
 transport is one kit's, so each agent has its own connection.
 
+`WithMemoryFilter` keeps the memory from some of the conversations one kit
+serves: a caller who is not the person sees no block, no note and no memory
+tool. The package `memorypass` keeps a memory current in the
+background: an agent with the memory tools alone reads what was said since the
+last pass, and what it wrote can be taken back.
+
 `WithChildAgent` is the in-process one, and it exists for a different
 reason than a seam: it binds the child's observer and run context to
 the session recorder, which only the kit has, because only the kit
@@ -427,7 +433,7 @@ a2a.
 | `agentsession` | v0.0.50 |
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.15 |
-| `agentmemory`, `agentmemory/server` | v0.0.17 |
+| `agentmemory`, `agentmemory/server` | v0.0.18-0.20261229075503-2fad8d6ac4ce |
 | `agentpolicy` | v0.0.25 |
 
 Every sibling is required at a released version with no `replace`, and

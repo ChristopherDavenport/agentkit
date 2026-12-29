@@ -56,10 +56,11 @@ func SearchFilter(f agentsession.ListFilter) SearchOption {
 	return func(o *searchSettings) { o.filter = f }
 }
 
-// SearchOwnSession searches the calling conversation's own session too,
-// its whole path, so a message a fold took out of the model's context
-// is found again. By default the search leaves it out, since what the
-// model has in context it need not search for.
+// SearchOwnSession searches the calling conversation's own session too, for
+// the messages a fold took out of the model's context: a hit there says
+// "earlier in this conversation" in place of a session. What the model has in
+// context it need not search for, so a message still in it is not found and
+// takes no place of the limit. By default the search leaves the session out.
 func SearchOwnSession() SearchOption {
 	return func(o *searchSettings) { o.own = true }
 }
@@ -151,7 +152,7 @@ type sessionSearchArgs struct {
 // query, newest sessions first:
 //
 //   - the session the call's record goes to, [session.Recorder.SessionOf],
-//     is left out unless [SearchOwnSession] is given;
+//     is left out, or under [SearchOwnSession] what the model still has of it;
 //   - [SearchFilter] selects the sessions and caps how many are read;
 //   - roles keeps messages of those roles; start_date and end_date bound
 //     each message's time, both inclusive: a day is a UTC day and an
@@ -201,9 +202,13 @@ func SessionSearchTool(recorderFor func(context.Context) *session.Recorder, opts
 	case o.filter.Limit < 0:
 		o.filter.Limit = 0
 	}
+	use := "Use it to find what was said or decided in a conversation that is not this one. "
+	if o.own {
+		use = "Use it to find what was said or decided in another conversation, or in this one before it was summarized. "
+	}
 	return agenttool.New(ConversationSearchTool,
 		"Search earlier conversations for messages holding every word of a query, newest conversations first. "+
-			"Use it to find what was said or decided in a conversation that is not this one. "+
+			use+
 			"Each result names its conversation, when the message was written and by whom, and a snippet of it.",
 		func(ctx context.Context, args sessionSearchArgs) (string, error) {
 			return o.search(ctx, recorderFor, args)
@@ -228,8 +233,23 @@ func (o searchSettings) search(ctx context.Context, recorderFor func(context.Con
 	// filter's Extra must not write into the option's map, which every
 	// call shares. Exclude and Roles are built afresh below.
 	q.Filter.Extra = maps.Clone(o.filter.Extra)
-	if !o.own {
-		q.Exclude = []string{rec.SessionOf(ctx)}
+	own := rec.SessionOf(ctx)
+	var inView map[string]bool
+	if o.own {
+		sess, err := rec.Store().Open(ctx, own)
+		if err != nil {
+			return "", fmt.Errorf("reading this conversation: %w", err)
+		}
+		view, err := sess.Context()
+		if err != nil {
+			return "", fmt.Errorf("reading this conversation: %w", err)
+		}
+		inView = make(map[string]bool, len(view.Entries))
+		for _, e := range view.Entries {
+			inView[e.Base().ID] = true
+		}
+	} else {
+		q.Exclude = []string{own}
 	}
 	if args.Limit > 0 {
 		q.Limit = min(args.Limit, MaxSearchHits)
@@ -280,18 +300,36 @@ func (o searchSettings) search(ctx context.Context, recorderFor func(context.Con
 			return "", err
 		}
 	}
+	limit := q.Limit
+	if limit > 0 {
+		// Room for the hits left out below.
+		q.Limit += len(inView)
+	}
 	var b strings.Builder
 	n := 0
 	for h, err := range agentsession.Search(ctx, rec.Store(), q) {
 		if err != nil {
 			return "", fmt.Errorf("search: %w", err)
 		}
+		if h.Session == own && inView[h.Entry] {
+			continue
+		}
+		if n == limit && limit > 0 {
+			break
+		}
 		n++
-		fmt.Fprintf(&b, "\n- session %s", h.Session)
-		if h.Name != "" {
-			fmt.Fprintf(&b, " %q", h.Name)
+		if h.Session == own {
+			b.WriteString("\n- earlier in this conversation")
+		} else {
+			fmt.Fprintf(&b, "\n- session %s", h.Session)
+			if h.Name != "" {
+				fmt.Fprintf(&b, " %q", h.Name)
+			}
 		}
 		fmt.Fprintf(&b, ", %s, %s: %s", h.Time.UTC().Format(time.RFC3339), h.Role, strings.Join(strings.Fields(h.Snippet), " "))
+	}
+	if n == 0 && o.own {
+		return "No message matched in another conversation, nor in what you no longer see of this one.", nil
 	}
 	if n == 0 {
 		return "No message in another conversation matched.", nil
