@@ -22,7 +22,7 @@ require (
 
 require (
 	github.com/ChristopherDavenport/agentmemory v0.0.16 // indirect
-	github.com/ChristopherDavenport/agentpolicy v0.0.23 // indirect
+	github.com/ChristopherDavenport/agentpolicy v0.0.24 // indirect
 	github.com/ChristopherDavenport/agentskill v0.0.14 // indirect
 	github.com/ChristopherDavenport/agentsmd v0.0.6 // indirect
 	github.com/ChristopherDavenport/agenttool/mcpclient v0.0.51 // indirect

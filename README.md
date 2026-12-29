@@ -246,15 +246,29 @@ seeded with `kit.ReadAgentOptions(ctx)`, the session as it stands: an
 item a quarantine took out since is left out there, and New's reading
 still holds it.
 
+A session can stop while a call waits for a person, and the policy can be
+another when it is resumed. The kit has the engine read the waiting calls
+again before the agent gets them, so the question shown is today's, and a
+call the rules now deny is no question: the next prompt or Resume tells
+the model it was refused. Resuming runs nothing by itself. A host that
+changes the policy to stay while a question is open, or that seeded the
+agent itself, calls `Control.Reopen(ctx)` to have the questions of now. A
+call it finds denied stays refused even when the rules change back, so do
+not call it for a mode a person enters and leaves. Without it a question
+may be out of date, but a denied call is refused all the same.
+
 A front that asks a person about a held call says so when it answers,
 or the record cannot tell the approval from one a script gave. The
 release is in two phases: `Release` changes nothing, and `Resumed`,
 given the end the resumed run returned, settles what that run took,
 even when Resume failed, so a Resume that did not start is answered
-again and released again:
+again and released again. `Release` also reads the calls under the rules
+in force, so it comes before every Resume, with the conversation's grant
+scope on its context, and its answers are not kept for a later one:
 
 ```go
-answers, err := kit.Engine().Release(ctx, end,
+scoped := agentpolicy.ContextWithGrantScope(ctx, kit.GrantScope(ctx))
+answers, err := kit.Engine().Release(scoped, end,
 	agentturn.Approve(callID).WithBy(agentpolicy.ByHuman))
 if err != nil {
 	return err
@@ -414,7 +428,7 @@ a2a.
 | `agentsmd` | v0.0.6 |
 | `agentskill` | v0.0.14 |
 | `agentmemory`, `agentmemory/server` | v0.0.16 |
-| `agentpolicy` | v0.0.23 |
+| `agentpolicy` | v0.0.24 |
 
 Every sibling is required at a released version with no `replace`, and
 `make no-replace` enforces it: the kit is the module that proves the

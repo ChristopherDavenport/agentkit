@@ -381,7 +381,7 @@ func TestSkillGrantScopeKeepsAGrantAcrossAResume(t *testing.T) {
 	if end.Reason != agentturn.ReasonInputRequired || len(end.Pending) != 1 {
 		t.Fatalf("reason = %q, pending = %d; want the rm held", end.Reason, len(end.Pending))
 	}
-	answers, err := kit.Engine().Release(t.Context(), end,
+	answers, err := kit.Engine().Release(agentpolicy.ContextWithGrantScope(t.Context(), kit.GrantScope(t.Context())), end,
 		agentturn.Approve(end.Pending[0].Call.CallID).WithBy(agentpolicy.ByHuman))
 	if err != nil {
 		t.Fatal(err)

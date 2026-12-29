@@ -3,6 +3,60 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `Control.Reopen(ctx)` reads the calls that wait on an answer again under
+  the rules in force, for a host that changed the policy to stay while a
+  question is open or that seeded the agent itself (`WithRecorder`).
+  `Permissions` then shows the questions of now. A call it finds denied stays
+  refused even when the rules change back, so it is not for a mode a person
+  enters and leaves. One call reads at a time, and another meanwhile does
+  nothing. Whether or not it is called, `Resume` refuses a call the rules
+  deny.
+
+### Changed
+
+- `Control.Resume` refuses a waiting call the rules now deny, approved or
+  not, and does not run a held one they now ask about: `Engine.Release`
+  reads a call again when the rules changed since it was decided.
+- A session resumed while calls wait on an answer has them read under the
+  rules in force before the agent gets them, by `New` and by
+  `Kit.ReadAgentOptions` (`Kit.AgentOptions`). The question and its reason
+  are today's, an approved call runs with arguments this process decided on,
+  so a stamp of the process before is replaced, and a call now denied is no
+  question. The hooks folded into the engine are called for it, as for any
+  decision. Nothing runs, no model is called and nothing is recorded.
+- **Breaking** for a host that matched `agentturn.ErrInputRequired` there:
+  `Control.Prompt` no longer returns it when the pending calls wait on
+  nobody, all of them held and none a question. It reads them under the
+  rules in force and opens the prompt with an output for each: a call now
+  denied has the policy's refusal, and one still allowed does not run but
+  answers `The call was held and did not run, and the conversation went on.
+  Call it again if it is still needed.` (for one that may have run, `The call
+  was cut off before it finished and may have run; it was not run again, and
+  the conversation went on.`), its reason `not released: the conversation
+  went on`. A prompt past an open question is refused as before, and so is
+  one that comes while `Control.Reopen` reads the calls.
+- `Control.Permissions` lists a call that is pending on the agent as the
+  agent has it, whatever the end it is given says, and calls nothing.
+- `Control.State` gives an agent seeded with a session's pending calls the
+  `RunID` of the run that left them, so `Engine.Deferred` finds the question
+  after a restart and a front can offer a grant with it. It was empty until
+  the agent's first run.
+- Dependencies: requires agentpolicy v0.0.24, up from v0.0.23, for
+  `Engine.Reopen` and a `Release` under the rules in force.
+
+### Fixed
+
+- `Control.Resume` released the calls without the conversation's grant scope
+  on the context, so a rule set for the conversation did not count for a call
+  the engine did not remember.
+- `Control.ContinueFrom` on a resumed session has the engine forget the calls
+  the head leaves, and a move that fails puts them back as they were last
+  read.
+
 ## v0.0.34 - 2026-12-28
 
 Coming from v0.0.33: no name or signature of agentkit's own is gone. What
