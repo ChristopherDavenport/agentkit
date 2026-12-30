@@ -99,6 +99,9 @@ type pinnedRender struct {
 	// memory says the block was rendered, dropped that the budget
 	// dropped it.
 	memory, dropped bool
+	// hidden says the memory was kept from the conversation,
+	// [WithMemoryFilter].
+	hidden bool
 	// left is how many entries the model was last told a memory server's
 	// snapshot leaves out.
 	left int
@@ -216,7 +219,8 @@ func requestPrefix(req *openresponses.Request) string {
 
 // heldFor returns the instructions to send a request under a held
 // [Refresh], or nil when they are to be rendered fresh: the conversation
-// has none held, or holds another composition's; [Kit.MemoryNote] did not
+// has none held, or holds another composition's or a render [WithMemoryFilter]
+// decided otherwise for; [Kit.MemoryNote] did not
 // run for this turn, so a change to memory would go untold, or decided
 // the turn renders fresh, the cache having gone cold or the block's drop
 // having flipped; a fold re-wrote the transcript; the request begins
@@ -224,13 +228,13 @@ func requestPrefix(req *openresponses.Request) string {
 // longer fits what the budget leaves it beside the parts as they stand
 // now, now. A request held is stamped as the conversation's last call.
 func (k *Kit) heldFor(ctx context.Context, s *settings, comp *childComposition, req *openresponses.Request, now func(*pinnedRender) []Part) *pinnedRender {
-	key, prefix := k.pinKey(ctx), requestPrefix(req)
+	key, prefix, hidden := k.pinKey(ctx), requestPrefix(req), k.HidesMemory(ctx)
 	stamp := k.now()
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	p := k.pinFor(ctx, key)
 	switch {
-	case p == nil, p.comp != comp, p.folded, p.prefix != "" && p.prefix != prefix:
+	case p == nil, p.comp != comp, p.hidden != hidden, p.folded, p.prefix != "" && p.prefix != prefix:
 		return nil
 	case p.noteRun != agentturn.RunIDFromContext(ctx) || p.noteTurn != agentturn.TurnFromContext(ctx):
 		return nil
@@ -296,12 +300,13 @@ func (k *Kit) restorePin(ctx context.Context, s *settings) *pinnedRender {
 		text:    agentsession.JoinInstructions(parts),
 		last:    path[last].Base().Timestamp,
 		left:    leftOutIn(parts),
+		hidden:  k.HidesMemory(ctx),
 	}
 	if p.text != sent.Settings.Instructions {
 		return nil
 	}
 	block := len(selectGroups(parts, map[string]bool{PartMemory: true})) > 0
-	if s.memStore != nil {
+	if s.memStore != nil && !p.hidden {
 		var f manifestFold
 		for _, e := range path[:last+1] {
 			if c, ok := e.(*agentsession.CustomEntry); ok && c.NS == agentmemory.ManifestNS {
@@ -357,11 +362,7 @@ func (k *Kit) sendHeldChild(ctx context.Context, req *openresponses.Request, c *
 		}
 	}
 	req.Instructions = text
-	if dropped {
-		req.Tools = withoutMemoryWrites(req.Tools)
-	} else if k.readOnDrop {
-		req.Tools = withoutMemoryRead(req.Tools)
-	}
+	k.trimMemoryTools(ctx, req, dropped)
 	return nil
 }
 
@@ -390,6 +391,7 @@ func (k *Kit) pin(ctx context.Context, comp *childComposition, req *openresponse
 		man:      r.man,
 		memory:   r.memory,
 		dropped:  r.dropped,
+		hidden:   k.HidesMemory(ctx),
 		left:     leftOutIn(r.sent),
 		memOm:    r.memOm,
 		partOm:   r.partOm,
@@ -515,7 +517,7 @@ func (k *Kit) MemoryNote(ctx context.Context, info agentturn.TurnStartInfo) (ope
 func (k *Kit) memoryNote(s *settings, guards guard.Chain) func(context.Context, agentturn.TurnStartInfo) (openresponses.Items, error) {
 	return func(ctx context.Context, info agentturn.TurnStartInfo) (openresponses.Items, error) {
 		key := k.pinKey(ctx)
-		stamp := k.now()
+		stamp, hidden := k.now(), k.HidesMemory(ctx)
 		k.mu.Lock()
 		p := k.pinFor(ctx, key)
 		if p == nil {
@@ -536,7 +538,7 @@ func (k *Kit) memoryNote(s *settings, guards guard.Chain) func(context.Context, 
 			k.mu.Unlock()
 			return nil, nil
 		}
-		if !p.memory || s.memStore == nil {
+		if !p.memory || s.memStore == nil || hidden {
 			k.mu.Unlock()
 			return nil, nil
 		}

@@ -333,3 +333,54 @@ func TestConversationSearchScopeWritesItsCallsOwnQuery(t *testing.T) {
 		}
 	}
 }
+
+// Under SearchOwnSession a message a fold took out of the model's context is
+// found, marked as this conversation's, while what the model still sees is
+// not and takes no place of the limit; without it the session is left out.
+func TestConversationSearchFindsWhatAFoldTook(t *testing.T) {
+	ctx := t.Context()
+	for _, own := range []bool{false, true} {
+		store := agentsession.NewMemoryStore()
+		other := pastSession(t, store, "other", time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), openresponses.UserText("the port elsewhere is 1111"))
+		kit, err := agentkit.New(ctx,
+			agentkit.WithModel(stubModel{}, "m"),
+			agentkit.WithSession(store, agentsession.Header{}),
+			agentkit.WithSessionSearch(func() []agentkit.SearchOption {
+				if own {
+					return []agentkit.SearchOption{agentkit.SearchOwnSession()}
+				}
+				return nil
+			}()...),
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer kit.Close()
+		add := func(text string) string {
+			t.Helper()
+			e := agentsession.NewItemEntry(openresponses.UserText(text))
+			if _, err := store.Append(ctx, kit.SessionID(), e); err != nil {
+				t.Fatal(err)
+			}
+			return e.ID
+		}
+		add("the port here was 2222")
+		kept := add("the port here is 3333")
+		if _, err := store.Append(ctx, kit.SessionID(), &agentsession.CompactionEntry{Summary: openresponses.UserText("ports were discussed"), FirstKept: kept}); err != nil {
+			t.Fatal(err)
+		}
+		add("what was the port here before?")
+		tool, _ := kit.LookupTool(agentkit.ConversationSearchTool)
+		res, err := tool.Execute(ctx, agenttool.Call{ID: "c", Args: []byte(`{"query":"port","limit":2}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := res.Output.Text
+		if strings.Contains(out, "3333") || strings.Contains(out, "before?") || strings.Contains(out, kit.SessionID()) || !strings.Contains(out, other) {
+			t.Errorf("own %v: %s", own, out)
+		}
+		if strings.Contains(out, "earlier in this conversation") != own || strings.Contains(out, "2222") != own {
+			t.Errorf("own %v: the folded message: %s", own, out)
+		}
+	}
+}

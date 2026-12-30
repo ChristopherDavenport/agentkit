@@ -28,7 +28,7 @@ import (
 // a store, and the server's other scopes are not used. [New] fails when the
 // server does not serve one of them, serves one to write read-only, or one to
 // show as an archive. An archive it serves append-only takes memory_insert
-// alone, though memory_save lists it too.
+// alone.
 //
 // The server is dialed as [WithMCPTransport] dials one, at New, when the agent
 // has any memory. It is none of [Kit.MCPServers], and the model is shown no
@@ -455,7 +455,7 @@ func (k *Kit) leavesOut(id string) bool {
 // turn's snapshot, which the turn's render then takes.
 func (k *Kit) staleNote(ctx context.Context, s *settings) (openresponses.Items, error) {
 	m := k.memServed
-	if c := k.runComposition(ctx); m == nil || c != nil && !c.want[PartMemory] {
+	if c := k.runComposition(ctx); m == nil || c != nil && !c.want[PartMemory] || k.HidesMemory(ctx) {
 		return nil, nil
 	}
 	if _, err := s.readMemory(ctx); err != nil {

@@ -476,7 +476,7 @@ func TestADefinitionKeepsTheMemoryOptionsOfItsScopes(t *testing.T) {
 	}
 	some := defined(t, agentkit.Definition{Memory: []agentmemory.Scope{"user", "old"}}, host...)
 	for tool, want := range map[string]string{
-		agentmemory.InsertTool: "old", agentmemory.SaveTool: "user,old", agentmemory.SearchTool: "user,old", agentmemory.ReadTool: "user,old",
+		agentmemory.InsertTool: "old", agentmemory.SaveTool: "user", agentmemory.SearchTool: "user,old", agentmemory.ReadTool: "user,old",
 	} {
 		if got := memoryScopesOf(t, some, tool); got != want {
 			t.Errorf("%s takes %q, want %q", tool, got, want)
@@ -650,7 +650,7 @@ func TestNoMemoryOptionWidensADefinition(t *testing.T) {
 		"an archive it lacks, read": {
 			d:    agentkit.Definition{Memory: scopes{"user", "old"}},
 			opts: []agentkit.Option{agentkit.WithMemoryTools(agentmemory.WithInsert("old"), agentmemory.WithReadScopes("older"), agentmemory.WithInsert("older"))},
-			want: map[string]string{"memory_save": "user,old", "memory_patch": "user,old", "memory_forget": "user,old", "memory_search": "user,old", "memory_read": "user,old", "memory_insert": "old"},
+			want: map[string]string{"memory_save": "user", "memory_patch": "user,old", "memory_forget": "user,old", "memory_search": "user,old", "memory_read": "user,old", "memory_insert": "old"},
 		},
 		"an insert into a scope it reads": {
 			d:    agentkit.Definition{Memory: scopes{"user"}, MemoryRead: scopes{"rules"}},
@@ -788,7 +788,7 @@ func TestAnArchiveThatIsOnlyRead(t *testing.T) {
 		"named in both": {agentkit.Definition{Memory: scopes{"old"}, MemoryRead: scopes{"old"}}, map[string]string{"memory_search": "old", "memory_read": "old"}, false},
 		"alone":         {agentkit.Definition{MemoryRead: scopes{"old"}}, map[string]string{"memory_search": "old", "memory_read": "old"}, false},
 		"beside an archive it writes": {agentkit.Definition{Memory: scopes{"older"}, MemoryRead: scopes{"old"}}, map[string]string{
-			"memory_save": "older", "memory_patch": "older", "memory_forget": "older", "memory_search": "older,old", "memory_read": "older,old"}, false},
+			"memory_patch": "older", "memory_forget": "older", "memory_search": "older,old", "memory_read": "older,old"}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kit := defined(t, tc.d, host...)

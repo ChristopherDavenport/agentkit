@@ -3,6 +3,76 @@
 The format is [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `WithMemoryFilter(keep)`: keeps the memory from the conversations `keep`
+  returns false for, asked on each request's, turn's and call's context, over a
+  store and over `WithMemoryServer`. Such a conversation has no memory block, no
+  memory tool, no memory note and no recorded manifest, also when it is
+  resumed or forked off one that had them, and its composed children neither.
+  A run on the person's `Kit.Config` still records its instructions, the memory
+  among them, as its first configuration; a kit made on a filtered context has
+  none. `Kit.HidesMemory(ctx)` says what the filter does.
+- Package `memorypass`: a background pass over a memory, `Pass.Run`, in a
+  subsession of the conversation, with a token cap, writes held to the entry as
+  it was when the host was asked about them, and `Undo`. When it runs and what
+  it may write unasked are the host's. It runs for no conversation the filter
+  keeps the memory from.
+- `Control.TakeUp(ctx)`, for a host that resumes a session: once, before the
+  first prompt, it settles what the process before left open. An open task goes
+  back to its tool and goes on, or ends as lost; watched sources and other
+  background work, on the path and off it, get their ended record. It returns
+  the answers for the calls the stop cut off, which run nothing until they are
+  given to `Control.Resume`. The host must hold the session alone, and watches
+  its sources after it. A host did this by hand with
+  `agentturn/session`'s `OpenTasks`, `EndLostSources`, `EndOffPath` and
+  `ReplayAnswers`, in an order of its own. Experimental, as tasks are.
+- `Control.WaitForRest(ctx)`, for a host that ends when its input does: it waits
+  until nothing this Control took is in hand and the agent's tasks are at rest.
+  `Agent.WaitForTasks` alone returns too early after an `Accept` to an idle
+  agent, before the run that takes the input has begun.
+- `WatchMCPEvents(ctx, agent, MCPEventWatch{...})` (experimental, agenttool RFC
+  0002) has an agent watch an MCP server's events: it leaves out what the server
+  does not offer, starts the server again when its session ended, goes on through
+  an outage and reports each failure, a cursor that cannot be read or saved among
+  them, the same words not again within ten minutes. `Consent` is the host's word, passed on as given. `Watcher` keeps the
+  places of agents apart that share a cursor store and must each hear every event.
+- `DirCursors(dir)`, a cursor store with one private file for each source and
+  watcher, which several processes may share. It refuses a directory or file
+  another user could write (unix).
+
+### Changed
+
+- `SearchOwnSession` finds only what the model no longer has in context, the
+  messages a fold took out, and a hit says `earlier in this conversation` in
+  place of the session. It found what was in view too.
+- `memory_save` no longer takes a `WithMemoryArchive` scope: it replaced a
+  passage the model had not been shown. It is refused with words that name
+  `memory_patch`, and an agent whose only scopes to write are archives has no
+  `memory_save`.
+- Needs agentmemory's release with `WithArchive`, `Undo` and `WithBatch`.
+- Security: a call accepted when asked is held to the rules in force when the
+  answer comes, whoever resumes. `Control.Resume` did so already; now a nested
+  call, a child agent's and one an A2A caller approves are refused too when the
+  rules changed meanwhile and deny them. The kit sets the new
+  `Config.BeforeRelease` of agentturn when it has an engine: `Engine.Release`
+  before the calls run, the held ones answered with it, and `Engine.Resumed`
+  after, so the verdict on a held call of a child or a served agent, which was
+  never reported, reaches the observer and the record.
+- **Breaking.** A host that calls `agent.Resume` itself no longer calls
+  `Engine.Release` before it and `Engine.Resumed` after: the config does both,
+  and a second `Resumed` would report the released calls again. Such a host
+  drops both calls in the change that takes this version, never before: under
+  the version before it nothing else releases a held call. One that uses
+  `Control.Resume` changes nothing.
+- Dependencies: agentturn and agentturn/session v0.0.70, up from v0.0.68, with
+  `Config.BeforeRelease`; agentmemory and agentmemory/server v0.0.18, up from
+  v0.0.17; agenttool, agenttool/mcpclient and agenttool/mcpserver v0.0.53, up
+  from v0.0.52; agentpolicy v0.0.26, up from v0.0.25; agentskill v0.0.16, up
+  from v0.0.15.
+
 ## v0.0.36 - 2026-12-29
 
 - **Breaking.** The module requires Go 1.26 (was 1.25), as openresponses

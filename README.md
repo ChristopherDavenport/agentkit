@@ -142,6 +142,7 @@ contest was silent, and the kit is where they get called, in one order:
 |---|---|
 | `BeforeModelCall` | memory re-render, then the guards over each part and over the whole request, then the product's |
 | `BeforeToolCall` | the policy engine, under the grant scope of the call's conversation, with the scope's refusal of a call only an ended grant allowed and then the product's hooks folded into it (`agentpolicy.WithHooks`) |
+| `BeforeRelease` | the policy engine, which releases the calls held beside an asked one, and refuses a call that was approved and that the rules now deny |
 | `OutputGuard` | the guards, then the product's |
 | `ShouldStopAfterTurn` | the policy's, then the product's |
 | `BeforeTurn` | the skill grants' revoke at each new user message under `WithSkillGrantScope`, then the product's |
@@ -257,6 +258,21 @@ call it finds denied stays refused even when the rules change back, so do
 not call it for a mode a person enters and leaves. Without it a question
 may be out of date, but a denied call is refused all the same.
 
+What the process before left going is taken up with one call, once, before
+the first prompt:
+
+```go
+answers, err := control.TakeUp(ctx)
+```
+
+An open task goes back to its tool, and goes on or ends as lost; the
+sources watched and any other background work end on the record. `answers`
+are for the calls the stop cut off, to run again where the tool says that
+is safe. They run nothing until the host gives them to `Control.Resume`,
+beside its own for the calls that wait on a person. Connect the MCP servers
+first, since a tool that is not there loses its tasks, and watch sources
+again after it. The host must hold the session alone.
+
 A front that asks a person about a held call says so when it answers,
 or the record cannot tell the approval from one a script gave. The
 release is in two phases: `Release` changes nothing, and `Resumed`,
@@ -281,7 +297,9 @@ kit.Engine().Resumed(ctx, end, answers, next)
 has pending. The Control also delivers, `Control.Deliver`, which makes
 it an `agentturn.Deliverer`: a message joins the run in flight, or
 starts a run once that one has ended, and with a session is recorded
-before the agent takes it. `Control.Accept` is the same delivery in two
+before the agent takes it. `Control.WaitForRest` returns when nothing it
+took is in hand and the agent's tasks are at rest, for a host whose input
+has ended. `Control.Accept` is the same delivery in two
 steps, an `agentturn.Accepter`: it returns once the agent has queued
 the items, recorded first, so a view forwarding a person's steers
 answers at once. `Control.Compact(ctx, instructions)` folds
@@ -345,6 +363,11 @@ and hook are read as the engine reads them.
 `kit.ReloadSkills(ctx)` discovers the skills again, for an agent that
 writes a skill and uses it in the same conversation.
 
+`agentkit.WatchMCPEvents` has an agent woken by an MCP server's events
+(experimental), and `agentkit.DirCursors` keeps where each subscription
+is between processes. Who allowed the events to start runs is the
+host's to say; without it they wait for the next run.
+
 A person can invoke a skill themselves. `kit.SkillMessage(ctx, name,
 args, trust)` is the message a product sends for it, composed from the
 skill's instructions, and the turn that takes the message makes the
@@ -391,6 +414,12 @@ place of a store: the same block and tools over the scopes the host names,
 for an agent whose memory another process holds or several share. One
 transport is one kit's, so each agent has its own connection.
 
+`WithMemoryFilter` keeps the memory from some of the conversations one kit
+serves: a caller who is not the person sees no block, no note and no memory
+tool. The package `memorypass` keeps a memory current in the
+background: an agent with the memory tools alone reads what was said since the
+last pass, and what it wrote can be taken back.
+
 `WithChildAgent` is the in-process one, and it exists for a different
 reason than a seam: it binds the child's observer and run context to
 the session recorder, which only the kit has, because only the kit
@@ -422,13 +451,13 @@ a2a.
 | library | version |
 |---|---|
 | `openresponses` | v0.0.28 |
-| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.52 |
-| `agentturn`, `agentturn/session` | v0.0.68 |
+| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.53 |
+| `agentturn`, `agentturn/session` | v0.0.70 |
 | `agentsession` | v0.0.50 |
 | `agentsmd` | v0.0.6 |
-| `agentskill` | v0.0.15 |
-| `agentmemory`, `agentmemory/server` | v0.0.17 |
-| `agentpolicy` | v0.0.25 |
+| `agentskill` | v0.0.16 |
+| `agentmemory`, `agentmemory/server` | v0.0.18 |
+| `agentpolicy` | v0.0.26 |
 
 Every sibling is required at a released version with no `replace`, and
 `make no-replace` enforces it: the kit is the module that proves the

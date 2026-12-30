@@ -60,6 +60,14 @@ func TestAnArchiveScopeIsSearchedAndWrittenAndNeverRendered(t *testing.T) {
 	if out := call(agentmemory.SearchTool, `{"query":"swordfish"}`); !strings.Contains(out, "passage-1") {
 		t.Fatalf("memory_search = %s, want the archived passage", out)
 	}
+	save, _ := kit.LookupTool(agentmemory.SaveTool)
+	res, err := save.Execute(t.Context(), agenttool.Call{ID: "s", Args: json.RawMessage(`{"scope":"archive","name":"passage-1","content":"replaced","description":"d"}`)})
+	if err == nil || !strings.Contains(err.Error(), agentmemory.PatchTool) {
+		t.Errorf("memory_save over an archived passage: %+v, %v; want it refused, naming memory_patch", res, err)
+	}
+	if e, err := store.Get(t.Context(), "archive", "passage-1"); err != nil || !strings.Contains(e.Content, "swordfish") {
+		t.Errorf("the passage = %+v, %v; want it as it was", e, err)
+	}
 	call(agentmemory.InsertTool, `{"scope":"archive","content":"the vault opens at noon"}`)
 	entries, err := store.List(t.Context(), "archive")
 	if err != nil || len(entries) != 2 {

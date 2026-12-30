@@ -36,10 +36,11 @@ and no fold is recorded.
 | `Retry`, `ToolExecution`, `MaxParallelTools` | `WithRetry`, `WithToolExecution`, `WithMaxParallelTools` | assign them; the kit contests none of them and reads none of them |
 | `Instructions` | `WithInstructions`, `WithSkills`, `WithMemory`, `WithMemoryServer`, `WithMemoryArchive`, `WithAgentsMD`, `WithPart`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithTrustedMCPInstructions`, `WithToolSearch` | `strings.Join` of the four blocks, each MCP server's instructions part and each `WithPart` part's first render, in the order of [ordering.md](ordering.md) — see below |
 | `Tools` | — | the kit never sets it; it sets `ToolProvider`, which the loop reads in its place |
-| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryServer`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
-| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithMemoryServer`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` or over a [memory server](#a-store-an-mcp-server-holds-withmemoryserver) — see below |
-| `BeforeModelCall` | `WithMemory`, `WithMemoryServer`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
+| `ToolProvider` | `WithTools`, `WithSkills`, `WithSkillFilter`, `WithMemory`, `WithMemoryServer`, `WithMemoryFilter`, `WithMemoryArchive`, `WithSessionSearch`, `WithMCP`, `WithMCPRemote`, `WithDeferredMCP`, `WithMCPResourceTools`, `WithChildAgent`, `WithDeferredTools`, `WithToolProvider`, `WithToolFilter`, `WithToolWrap`, `WithToolSearch`, `WithPolicy` | `append` the slices, wrap each tool, split off the held ones through `search.Offer`, and wrap the list in `engine.ToolProvider` — see below |
+| `BeforeTurn` | `WithSkillGrantScope`, `WithSkills`, `WithInstructionRefresh`, `WithMemoryServer`, `WithMemoryFilter`, `WithBeforeTurn` | `agentturn.ChainBeforeTurn(revokeOnUserMessage, takeSkillMessages, kit.MemoryNote, yours...)`, `kit.MemoryNote` only under a held `Refresh` or over a [memory server](#a-store-an-mcp-server-holds-withmemoryserver) — see below |
+| `BeforeModelCall` | `WithMemory`, `WithMemoryServer`, `WithMemoryFilter`, `WithPart`, `WithSkillFilter`, `WithGuards`, `WithPolicy`, `WithSkillGrants`, `WithVerdictObserver`, `WithBeforeModelCall` | `agentturn.ChainBeforeModelCall(instructions, chain.BeforeModelCall(), yours...)` — see below |
 | `BeforeToolCall` | `WithPolicy`, `WithMemory`, `WithMemoryServer`, `WithSkillGrants`, `WithSkillGrantScope`, `WithBeforeToolCall` | `agentturn.ChainBeforeToolCall(keepSaveBase, decide)`, `decide` being `engine.BeforeToolCall()` under the call's grant scope, the engine built with `agentpolicy.WithHooks(refuseEndedGrant, yours...)`; with `WithEngine` or no policy, `yours...` after the engine and no `refuseEndedGrant` — see below |
+| `BeforeRelease` | `WithPolicy`, `WithEngine` | a function that returns `engine.Release(ctx, end, answers...)` under the call's grant scope, `agentpolicy.ContextWithGrantScope(ctx, kit.GrantScope(ctx))`, which answers the calls held beside an asked one and refuses what the rules now deny. For a Resume, a front's, a child agent's or the host's own, the context also names `end.RunID`, an approved call the engine does not remember goes through `engine.Reopen` first, and `settled` is `engine.Resumed`. For a call accepted when asked in its run, `agentturn.RunIDFromContext(ctx)` being `end.RunID`, there is no `settled`. The answers of a `Control.Resume` are returned as given, since it has done all that |
 | `AfterToolCall` | `WithAfterToolCall` | `agentturn.ChainAfterToolCall(yours...)`, in the order given, or the one hook alone; the kit adds none of its own |
 | `OutputGuard` | `WithGuards`, `WithOutputGuard` | `agentturn.ChainOutputGuard(chain.OutputGuard(), yours...)` |
 | `ShouldStopAfterTurn` | `WithGuards`, `WithShouldStopAfterTurn` | `agentturn.ChainShouldStopAfterTurn(chain.ShouldStopAfterTurn(), yours...)` |
@@ -144,8 +145,9 @@ recorder see, so a write to one entry is recorded as that entry's part
 and the summary. The scopes rendered are `WithMemory`'s and then any
 `WithMemoryReadScopes` it does not name. `WithMemoryArchive`'s
 scopes are never rendered: they join the writable scopes
-`agentmemory.Tools` is built over, so `memory_search` finds them and
-the writers reach them, and the usage paragraph ends with a sentence
+`agentmemory.Tools` is built over, with `agentmemory.WithArchive` naming
+them, so `memory_search` finds them and the writers but `memory_save`
+reach them, and the usage paragraph ends with a sentence
 naming them as an archive the block never shows. A scope
 `WithMemoryRender(agentmemory.WithScopeIndex(scope))` renders as an
 index holds its entries as index entry parts: the manifest lists them
@@ -191,6 +193,10 @@ the allocation [ordering.md](ordering.md) argues for, the memory
 block's bound less the usage paragraph, which cannot be bounded. Both are
 exported, and a product that wants to spend the budget differently sets
 them itself and leaves the kit's budget at zero.
+
+Under `WithMemoryFilter(keepMemory)` the memory tools are in the list only
+where `keepMemory(ctx)` is true, and each also refuses a call where it is
+false, for a list fixed before.
 
 A child the host starts itself, a memory pass after a turn, is no
 tool: `Kit.StartChild(ctx, spawnID)` is `rec.StartChild(ctx, spawnID)`
@@ -304,6 +310,7 @@ tools = append(tools, skillTool)
 // write does; the store write runs beside the others.
 memToolOpts := []agentmemory.ToolOption{
 	agentmemory.WithReadScopes(read...),          // WithMemoryReadScopes
+	agentmemory.WithArchive(archive...),          // WithMemoryArchive, which are among writable
 	agentmemory.WithIndexScopesOf(renderOpts...), // WithMemoryRender's index scopes: memory_read in every request
 	// then WithMemoryTools' options
 }
@@ -412,8 +419,9 @@ cfg.ToolProvider = func(ctx context.Context) []agenttool.Tool {
 `agentkit.SessionSearchTool` is `agenttool.New` over
 `agentsession.Search`, exported so this line is a call and not a copy:
 each call searches `recorderFor(ctx).Store()` for the messages holding
-every word of its query, leaves out `rec.SessionOf(ctx)` unless
-`agentkit.SearchOwnSession()` is given, reads at most the
+every word of its query, leaves out `rec.SessionOf(ctx)`, or under
+`agentkit.SearchOwnSession()` the hits whose `Entry` is among that
+session's `Context()`'s `Entries`, what the model still sees, reads at most the
 `agentkit.SearchFilter`'s `Limit` sessions (`DefaultSearchSessions`
 when it gives none), turns the inclusive `start_date` and `end_date`
 into the exclusive bounds `agentsession.Query` takes (`end_date`
@@ -1003,6 +1011,10 @@ instructions := func(ctx context.Context, req *openresponses.Request) error {
 	// any backtick run in it, Trust: remote.InstructionsReads() unless
 	// the product trusts the server}; gone with the server.
 	layers = withGroup(layers, "mcp", serverParts(remotes))
+	// WithMemoryFilter: where keepMemory(ctx) is false the memory group is
+	// taken out of layers for this request and put back after it, as the
+	// catalogue is above, nothing is rendered or recorded, and every memory
+	// tool leaves req.Tools.
 	pieces, m, dropped, err := renderUnder(ctx, store, scopes, share) // RenderParts under the budget; see Instructions
 	if err != nil {
 		return err
@@ -1820,6 +1832,42 @@ recorded in no session of its own holds apart from its parent (the
 childCfg.BeforeTurn = agentturn.ChainBeforeTurn(markRun, childCfg.BeforeTurn, kit.MemoryNote)
 ```
 
+## A memory kept from some conversations: `WithMemoryFilter`
+
+A kit that serves its person and callers from outside gives
+`WithMemoryFilter(keepMemory)`, asked on the context of each request, turn and
+call. By hand it is the lines above that name it, and one for each place the
+instructions of a conversation come from besides a render:
+
+- a held render is sent again only when `keepMemory(ctx)` answers as it did
+  for it, so neither a fork's seed nor a resumed session's last instructions
+  bring the block to a conversation that is not to have it;
+- `kit.MemoryNote` returns nothing where it is false;
+- the instructions of a composed child the product rewrote lose each memory
+  block the composition had.
+
+`cfg.Instructions` holds the block unless `New`'s own context is one
+`keepMemory` refuses, and a recorder writes it as a run's first configuration,
+before the request that leaves the block out. So a caller's record holds it
+when its conversation runs on the person's kit, unless the config it runs on
+has `kit.Parts()` without the memory's for its instructions. Nothing the
+caller's model does reads a configuration back; a host that gives a caller the
+entries of its record takes them out. `kit.HidesMemory(ctx)` is
+`!keepMemory(ctx)`, for a host that does something with the memory beside the
+kit.
+
+## A background pass: package `memorypass`
+
+`memorypass.Pass.Run` is the child a host starts itself (`Kit.StartChild` or
+`Kit.ContinueChild`, `Kit.ChildConfig` with `agentkit.PartMemory`,
+`Kit.AttachChild`) with `agentmemory.Tools` over a store of its own: each write
+is conditional on the entry's hash when `BeforeToolCall` was asked about the
+call (`agentmemory.IfHash`) and carries `agentmemory.WithBatch`, which
+`memorypass.Undo`, `agentmemory.Undo` over the passes' prefix, takes back. It
+runs for no conversation `kit.HidesMemory` is true for. The
+token cap is a `BeforeModelCall` hook over `compact.Estimate` and a subscriber
+that adds up each `ResponseEnd`'s usage.
+
 ## A store an MCP server holds: `WithMemoryServer`
 
 `WithMemoryServer(transport, scopes, opts...)` sets no field that
@@ -1931,6 +1979,33 @@ fewer options:
 
 Without a definition, `WithMemory` over read scopes alone
 (`WithMemoryReadScopes`) is built the same way.
+
+## An MCP server's events: `WatchMCPEvents`
+
+Nothing of the kit's: it is `remote.EventsOffered`, `remote.ListEvents` to
+leave out the types that cannot be polled, and for each type
+
+```go
+agent.Watch(kitRunContext, agentturn.WatchedSource{
+	ID:          mcpclient.SourceID(server, typ, args),
+	Source:      server + " " + typ,
+	Consent:     consent,                     // yours, or none
+	Cursors:     cursors,                     // over agentkit.DirCursors(dir)
+	Seen:        session.SeenSourceEvents(sess, id, 256),
+	MaxFailures: math.MaxInt,                 // the backoff ends at a minute
+	Src:         source,
+})
+```
+
+where `source` is `remote.EventSource(mcpclient.EventLoop{Name: typ, Arguments:
+args})` behind a source of your own that calls `remote.Refresh` first when
+`remote.State` is not live, and returns nil, which ends the watch, for a closed
+remote (`mcpclient.ErrClosed`), a server that offers no events any more, and
+`mcpclient.EventsCodeForbidden`. `cursors` is a `CursorStore` of your own, which
+puts the watcher's name before the id, answers `Load` with what this watch saved
+last, and tells you when the store cannot be read or saved, since the agent goes
+on trying and only `agentturn.Config.OnWatchError` hears of a save. Keep from
+saying the same words at every try. Call it all after `Control.TakeUp`.
 
 ## What the kit does that no line here covers
 
@@ -2248,7 +2323,8 @@ Eleven things, all outside `agentturn.Config`:
   it cuts in `o` (an `agentkit.SessionOutputs`, a struct of exported
   fields, keeps it in the session of the recorder on the call's
   context); that is its `RunContext`. By hand,
-  `ContextWithQuestions` alone routes them, with no `Control` to name. `Resume` is `engine.Release` with
+  `ContextWithQuestions` alone routes them, with no `Control` to name. `Resume` is
+  what the config's `BeforeRelease` does for a Resume by hand: `engine.Release` with
   an end of the agent's pending calls, under the run that left them
   pending (the session's last run end for an agent seeded with them,
   which is the `RunID` its `State` gives), then `agent.Resume`, then
@@ -2283,10 +2359,17 @@ Eleven things, all outside `agentturn.Config`:
   before the agent takes the items, `rec` being the kit's or, without
   one, the conversation's on ctx (`agentkit.RecorderFromContext`), or
   `agent.Deliver` and `agent.Accept` with neither, all under the run
-  context above. Under `WithQuestionEvents`, an
+  context above. `WaitForRest` is `delivery.Wait` of each `Accept`, the
+  return of each other call, and then `agent.WaitForTasks(ctx)`. Under `WithQuestionEvents`, an
   agent whose config has no `ToolElicitor` is given the kit's with
   `agent.SetConfig`. It hands the agent what a resumed session owes,
-  `rec.Requeue(ctx, agent)`. `ContinueFrom` is
+  `rec.Requeue(ctx, agent)`. `TakeUp` is `session.ReplayAnswers` with the
+  agent's tools, whose answers it returns; then, under the run context with
+  `rec.RecordFunc()` on it (`agenttool.ContextWithRecorder`),
+  `agent.ResumeTaskNamed` for each of `session.OpenTasks`,
+  `session.EndLostSources`, `agenttool.BackgroundEnd` for each other
+  `agenttool.Background` record on the path that is started and not ended, and
+  `rec.EndOffPath`. `ContinueFrom` is
   `kit.RevokeSkillGrants`, whose error fails the move, then
   `session.MoveTo(ctx, agent, rec, entryID)`, which rebases the record
   and sets the agent's transcript, reasoning models, person messages,
@@ -2350,9 +2433,7 @@ Eleven things, all outside `agentturn.Config`:
   	end.Pending = now
   	return agent.SetPending(now) // what to ask the person now
   })
-  answers, _ = kit.Engine().Release(scoped, end, answers...)
-  next, _ := agent.Resume(run(ctx), answers...)
-  kit.Engine().Resumed(run(ctx), end, answers, next)
+  _, _ = agent.Resume(run(ctx), answers...) // BeforeRelease releases and settles
   ```
 
 None of them changes a field of the config, so none can make the manual
