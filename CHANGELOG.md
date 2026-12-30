@@ -67,8 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   drops both calls in the change that takes this version, never before: under
   the version before it nothing else releases a held call. One that uses
   `Control.Resume` changes nothing.
-- Dependencies: agentturn, agentturn/session, agentturn/front/a2a and
-  agentturn/tools/a2a with `Config.BeforeRelease`, up from v0.0.68.
+- Dependencies: agentturn and agentturn/session v0.0.70, up from v0.0.68, with
+  `Config.BeforeRelease`; agentmemory and agentmemory/server v0.0.18, up from
+  v0.0.17; agenttool, agenttool/mcpclient and agenttool/mcpserver v0.0.53, up
+  from v0.0.52; agentpolicy v0.0.26, up from v0.0.25; agentskill v0.0.16, up
+  from v0.0.15.
 
 ## v0.0.36 - 2026-12-29
 

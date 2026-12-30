@@ -451,13 +451,13 @@ a2a.
 | library | version |
 |---|---|
 | `openresponses` | v0.0.28 |
-| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.52 |
-| `agentturn`, `agentturn/session` | v0.0.69-0.20261229083918-b32d1624c239 |
+| `agenttool`, `agenttool/mcpclient`, `agenttool/mcpserver` | v0.0.53 |
+| `agentturn`, `agentturn/session` | v0.0.70 |
 | `agentsession` | v0.0.50 |
 | `agentsmd` | v0.0.6 |
-| `agentskill` | v0.0.15 |
-| `agentmemory`, `agentmemory/server` | v0.0.18-0.20261229081906-16eb17249a5b |
-| `agentpolicy` | v0.0.25 |
+| `agentskill` | v0.0.16 |
+| `agentmemory`, `agentmemory/server` | v0.0.18 |
+| `agentpolicy` | v0.0.26 |
 
 Every sibling is required at a released version with no `replace`, and
 `make no-replace` enforces it: the kit is the module that proves the
